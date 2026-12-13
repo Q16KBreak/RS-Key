@@ -19,6 +19,8 @@ that drives it. An RP2350 board is made to behave like a USB authenticator
 project — see [README.md](README.md) and
 [docs/threat-model.md](docs/threat-model.md).
 
+**Branch goal:** Rebuild FPM583F support on `main` as an optional, replaceable backend. Follow the [porting plan](docs/fpm583f/porting.md).
+
 ## Golden rules
 
 - **The gate is the source of truth, in two layers.** Every commit:
