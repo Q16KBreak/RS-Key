@@ -575,6 +575,7 @@ run_tests "test (bench)"             cargo test -p rsk-fido --features bench --t
 # Same reason for core1's counter read (INS 0x12): gated out of every build above,
 # so nothing would notice `core1::stats` rotting against the atomics it packs.
 run "clippy (core1-stats fw)"  cargo clippy -p firmware --features core1-stats -- -D warnings
+run "clippy (fingerprint fw)"  cargo clippy -p firmware --features fingerprint-fpm583f -- -D warnings
 # The display path (panel driver + touch) is `LED_KIND=none`-only, so the default
 # embedded clippy above never lints it — gate it explicitly, like the fips firmware.
 run "clippy (display firmware)" env LED_KIND=none cargo clippy -p firmware --features display -- -D warnings
@@ -606,23 +607,18 @@ run "constant-time sites in the image" python scripts/ct_gate.py
 # and the allocator surface of the DEFAULT image, before the three builds below
 # overwrite it with another profile's.
 run "image segments and allocator" python scripts/elf_gate.py
-# Third reader of the same window: 22 of the 47 owners assurance/token_refinement.toml
-# names have NO symbol — they survive only as an inlined call site in this image's
-# DWARF — and three MUST be absent from it. Which profile it reads is the DISPLAY
-# build below, not the no-touch one: measured over both binaries, the no-touch
-# image (sha cb1830ac…) gives all 47 dispositions and call-site counts of the
-# default image (08dad541…) unchanged, so the earlier claim here that "both
-# answers are profile-specific" was false in the direction it was written for.
-# The display build at line ~600 is what moves them — 17 symbol / 21 inlined /
-# 6 absent — and there this row FALSE-ALARMS: rsk-display links, its two
-# clientpin.rs doors bind, and their `unlinked-crate` rows read as stale
-# exemptions. Recorded rather than handled: the row's window is above that build,
-# and those two absences are absences OF THE DEFAULT IMAGE.
+# Check symbols and inlined owners before any optional build replaces this ELF.
+# The display PIN and BioEnrollment gates must be absent from the default image,
+# but are expected to bind in the corresponding opt-in builds.
 run "registered owners in the shipped image" python scripts/owner_binding_gate.py
 # Keep the compact backend constructor linked at the existing 2 MiB geometry.
 run "build firmware (2M)"      env FLASH_SIZE=2M KVMAIN=896K bash scripts/build.sh
 run "firmware stack floor (2M)" firmware_stack_floor
 run "partition table fences the store (2M)" partition_table_fences_the_store
+# Keep the same KV layout and stack floor when the Secure UART backend is linked.
+run "build firmware (2M fingerprint)" env FLASH_SIZE=2M KVMAIN=896K bash scripts/build.sh --features fingerprint-fpm583f
+run "firmware stack floor (2M fingerprint)" firmware_stack_floor
+run "partition table fences the store (2M fingerprint)" partition_table_fences_the_store
 # The 16 MB geometry is the one that broke: the store used to end at the top of
 # the XIP window, where the bootrom's RP2350-E10 absolute block lives, and
 # `picotool partition create` refuses a table claiming it — a build the release
@@ -648,11 +644,14 @@ run "build firmware (display)" env LED_KIND=none FLASH_SIZE=16M DISPLAY_TP_CHIP=
 run "firmware stack floor (display)" display_stack_floor
 # Machine-checked "no size cost for keys without a screen": the display UI crate
 # and its driver stack must be absent from the DEFAULT firmware dependency tree, so
-# a standard key can not pull any of the screen code in.
-run "display code absent from default image" sh -c '
+# a standard key can not pull any of the screen or fingerprint code in.
+run "display and fingerprint code absent from default image" sh -c '
   if ! out=$(cargo tree -p firmware -e normal 2>&1); then echo "$out"; exit 1; fi
   if printf "%s\n" "$out" | grep -qE "rsk-ui|rsk-bip39|rsk-slip39|mipidsi"; then
     echo "FAIL: display code (rsk-ui/rsk-bip39/rsk-slip39/mipidsi) leaked into the default (no-display) firmware image"; exit 1
+  fi
+  if printf "%s\n" "$out" | grep -qE "rsk-bio|rsk-fpm583f"; then
+    echo "FAIL: fingerprint code leaked into the default firmware image"; exit 1
   fi'
 # The test build: no BOOTSEL presence, so the automated suites don't hang on a touch.
 run "build firmware (test, --features no-touch)" bash scripts/build.sh --features no-touch

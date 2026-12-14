@@ -264,9 +264,9 @@ impl rsk_sdk::UserPresence for ButtonPresence {
     }
 }
 
-// Accessors for the trusted display, which reaches these through
-// `rsk_display::Hooks` rather than naming the arbiter across a crate boundary.
-#[cfg(feature = "display")]
+// The trusted display and the optional reader use the same scoped cancellation
+// and keepalive indicators as the physical button.
+#[cfg(any(feature = "display", feature = "fingerprint-fpm583f"))]
 pub fn set_up_pending(pending: bool) {
     ARBITER.set_up_pending(pending);
 }
@@ -274,7 +274,7 @@ pub fn set_up_pending(pending: bool) {
 pub fn set_cancel_requested(requested: bool) {
     ARBITER.set_cancel_requested(requested);
 }
-#[cfg(feature = "display")]
+#[cfg(any(feature = "display", feature = "fingerprint-fpm583f"))]
 pub fn cancel_requested() -> bool {
     ARBITER.cancel_requested()
 }

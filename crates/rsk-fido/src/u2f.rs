@@ -105,8 +105,10 @@ fn u2f_interaction<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>, confirm: crate::Conf
         U2fGate::BuiltinUv => {
             let owes_card =
                 crate::clientpin::UvOutcome::BUILTIN.needs_confirm(ctx.presence.shows_confirm());
+            // Only the PIN pad keeps U2F enabled under alwaysUv, even on a
+            // display with a separate reader for CTAP2 ceremonies.
             (!owes_card || ctx.check_user_presence(confirm))
-                && crate::clientpin::builtin_uv_step(ctx).is_ok()
+                && crate::clientpin::builtin_uv(ctx).is_ok()
         }
         _ => ctx.check_user_presence(confirm),
     }

@@ -53,25 +53,19 @@ file = "crates/rsk-fido/src/getassertion.rs"
 function = "enforce_pin"
 op = "UseGa"
 
-# `authenticatorReset`'s session wipe, which is `*self = Self::new()` — every
-# abstract bit at once and not one `.paut.` in sight. Found by an adversarial
-# review of the rescan that missed it: the query was written for field writes.
+# Both authenticatorReset and CTAP power-up replace the session here. Only
+# the physical reader survives, with any pending enrollment cancelled.
 [[volatile_writer]]
 file = "crates/rsk-fido/src/state.rs"
-function = "reset"
+function = "restart"
 op = "RevokeToken"
 
-# The board's power-up wipe: building the CTAP handler IS the power cycle, so it
-# replaces the borrowed session state wholesale (`crates/rsk-device/src/ctap.rs:122`).
-# The same write as `state.rs::reset` one crate out, and unowned since the day
-# the axis was written — invisible in two independent ways, both closed
-# 2026-08-31: the whole-token clause only knew the spelling `*self` in the file
-# that declares the type, and the writer axes could not see `rsk-device` at all
-# while the guard axes had scanned it from the start.
 [[volatile_writer]]
-file = "crates/rsk-device/src/ctap.rs"
-function = "new"
-op = "RevokeToken"
+file = "crates/rsk-fido/src/conformance/fingerprint.rs"
+function = "absolute_token_expiry_during_the_final_inventory_prevents_publication"
+disposition = "stutter"
+test_only = true
+why = "backdates issued_at_ms in a test fixture; the abstract state has no clock"
 
 # CTAP 2.1 §6.5.5.7's rolling inactivity window: it defers the deadline
 # `expire_stale_token` enforces, so a token lives longer for it having run. That
@@ -226,6 +220,27 @@ op = "UseAcfg"
 file = "crates/rsk-fido/src/vendor.rs"
 function = "pin_gate"
 op = "UseAcfg"
+
+[[outcome_producer]]
+file = "crates/rsk-fido/src/state.rs"
+function = "verify_token"
+disposition = "out-of-scope"
+column = "fingerprint-fpm583f"
+why = "the additional rejection checks the channel of a BE or fingerprint token; alpha has no channel or UV-method field"
+
+[[outcome_producer]]
+file = "crates/rsk-fido/src/bio_enrollment.rs"
+function = "authenticate"
+disposition = "out-of-scope"
+column = "fingerprint-fpm583f"
+why = "authenticates the exact BioEnrollment parameters; tier A has no UseBe transition"
+
+[[outcome_producer]]
+file = "crates/rsk-fido/src/bio_enrollment.rs"
+function = "authorized"
+disposition = "out-of-scope"
+column = "fingerprint-fpm583f"
+why = "requires live PIN-derived PERM_BE before publishing a template; BE is outside alpha's permission set"
 
 # The authenticatorLargeBlobs write gate. It is a real authorization decision on
 # a real permission bit, and the abstraction has no word for it: A carries mc/ga/

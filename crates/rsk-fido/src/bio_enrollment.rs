@@ -79,6 +79,9 @@ fn parse(data: &[u8]) -> Result<Request<'_>, CtapError> {
     Ok(req)
 }
 
+// The shipped-image audit derives each token owner's absence from its own
+// feature gate, not the parent module's gate.
+#[cfg(any(test, feature = "biometrics"))]
 fn authorized<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>) -> Result<(), CtapError> {
     ctx.state.expire_stale_token(ctx.now_ms);
     if !ctx.state.user_verified()
@@ -90,6 +93,7 @@ fn authorized<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>) -> Result<(), CtapError> 
     live_pin(ctx)
 }
 
+#[cfg(any(test, feature = "biometrics"))]
 fn authenticate<S: Storage, R: Rng>(
     ctx: &mut Ctx<S, R>,
     req: &Request<'_>,

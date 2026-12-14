@@ -187,8 +187,7 @@ out-of-queue = [
 
 [[cell]]
 # The trusted-display flow is `dep:`-gated; a key without a screen compiles none
-# of it. `check.sh`'s "display code absent from default image" row asserts the
-# same thing about the shipped ELF, from the other side.
+# of it. `check.sh` also checks that the default dependency tree excludes it.
 properties = [
   "SEC-DISP-001", "SEC-DISP-002", "SEC-DISP-003",
 ]
@@ -200,6 +199,7 @@ columns = [
   "firmware-strict-up", "firmware-strict-up-pqc", "firmware-pico",
   "firmware-2mb", "firmware-16mb", "firmware-romu", "firmware-strict-config",
   "keygen-bench", "core1-stats", "bench", "fido-conformance", "ea-conformance-rpid",
+  "fingerprint-fpm583f",
   "largeblob-ext", "preview-sign", "pinplus", "abrobot-16m", "abrobot-4m", "romu",
   "seeed-xiao", "tenstar-usb", "token2-pico", "waveshare-one", "waveshare-touch-lcd",
 ]
@@ -687,3 +687,14 @@ The V2 package selects the CST3530 driver with `DISPLAY_TP_CHIP=cst3530`. \
 The gate builds it and checks the stack floor. The image harness can exercise \
 its I2C transactions and report handling. Touch alignment, timing and the \
 electrical behavior still need evidence from a physical V2 board."""
+
+[[question]]
+column = "fingerprint-fpm583f"
+owner = "contributor"
+settled_by = "evidence"
+text = """
+The 2 MiB build checks linkage, stack space and storage partitioning. The \
+emulator exercises enrollment, token scope and new touches, but has no UART. \
+On the wired board, do cancellation, reset and channel changes still revoke \
+consent during capture, storage writes and deferred reader shutdown? The \
+original protocol assumes a trusted physical link, not authenticated replies."""

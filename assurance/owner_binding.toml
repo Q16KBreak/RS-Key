@@ -8,15 +8,14 @@
 #
 # ---- What is DERIVED, and therefore NOT here ---------------------------------
 #
-# The roster. All 50 rows of assurance/token_refinement.toml, over 47 distinct
-# (file, function) sites, are read from that file — six axes, no second copy.
+# The roster. The (file, function) sites are read from
+# assurance/token_refinement.toml — six axes, no second copy.
 # Which of them is TEST-ONLY is derived too, by the module-graph walk
 # token_refinement_gate.test_only_sources() already runs (the neighbouring row
 # holds the registry's own `test_only` field against that walk in BOTH
 # directions, so believing the derivation here is not believing a hand-written
-# field). Measured on the default image: 3 test-only owners, and a test-only
-# owner PRESENT in a shipped image is a defect rather than a bookkeeping
-# mismatch.
+# field). A test-only owner PRESENT in a shipped image is a defect rather
+# than a bookkeeping mismatch.
 #
 # Each owner's disposition — `symbol`, `inlined`, `absent` — is derived from the
 # image and never stored: a stored disposition is a value whose only source is
@@ -108,12 +107,24 @@ statement = "The published images rebuild bit-identical per platform, per flake.
 # nothing runs into it — recorded here rather than handled, because a per-profile
 # exemption column would be a second registry keyed on a build flag.
 #
-# The three TEST-ONLY owners are NOT here and may not be: their absence is
+# The TEST-ONLY owners are NOT here and may not be: their absence is
 # derived from the module graph, and a hand-written row answering a derived
 # question is a second answer to it. The gate refuses one by name.
 #
 # `why` is prose for a reader. It is not the evidence — `basis` is — and the gate
 # says so by checking one and only requiring the other to be non-empty.
+
+[[absent]]
+file = "crates/rsk-fido/src/bio_enrollment.rs"
+function = "authenticate"
+basis = "cfg-gated"
+why = "The BioEnrollment MAC check requires rsk-fido/biometrics, only selected by the optional reader build."
+
+[[absent]]
+file = "crates/rsk-fido/src/bio_enrollment.rs"
+function = "authorized"
+basis = "cfg-gated"
+why = "The live PIN and BE permission check is part of the same optional BioEnrollment command."
 
 [[absent]]
 file = "crates/rsk-device/src/ctap.rs"

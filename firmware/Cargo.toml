@@ -27,6 +27,9 @@ rsk-sdk = { workspace = true }
 rsk-secret = { workspace = true }
 rsk-fs = { workspace = true }
 rsk-fido = { workspace = true }
+# Secure board glue owns the UART; the biometric service owns module operations.
+rsk-bio = { path = "../crates/rsk-bio", optional = true, features = ["fpm583f"] }
+rsk-fpm583f = { path = "../crates/rsk-fpm583f", optional = true }
 rsk-openpgp = { workspace = true }
 rsk-devconf = { workspace = true }
 rsk-mgmt = { workspace = true }
@@ -89,6 +92,8 @@ embassy-embedded-hal = { workspace = true }
 embedded-storage-async = "0.4"
 
 [features]
+# UART0 GP0/GP1, TOUCHOUT GP2 and active-low reader supply GP3, all Secure.
+fingerprint-fpm583f = ["dep:rsk-bio", "dep:rsk-fpm583f", "rsk-fido/biometrics"]
 # Physical BOOTSEL touch for user presence is REQUIRED BY DEFAULT and is NOT a
 # feature: the shipped firmware demands a touch for makeCredential / getAssertion
 # / selection / reset / U2F and the OpenPGP UIF DOs with no flag needed. The
