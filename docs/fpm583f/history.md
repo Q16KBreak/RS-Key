@@ -3,6 +3,9 @@
 
 # FPM583F build history
 
+- **FPM583F touch timing.** If the module reports no finger before the
+  verification deadline, wait for a press within the same attempt. A real
+  mismatch still ends the attempt. **bcdDevice → 0x0C06.**
 - **Optional board reader.** `fingerprint-fpm583f` connects the Secure
   applet to UART0 and switched power on GP0–GP3. The default build reserves
   none of these pins. The original protocol relies on a trusted physical

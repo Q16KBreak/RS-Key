@@ -70,6 +70,7 @@ pub enum Reply {
     Finger(bool),
     Captured { suggested: Slot, progress: u8 },
     Saved(Slot),
+    NoFinger,
     NoMatch,
     Matched { slot: Slot, score: u16 },
     Occupied(bool),
@@ -183,6 +184,7 @@ impl Request {
         match u32::from_be_bytes([*a, *b, *c, *d]) {
             0 => self.success(data).map(Some),
             4 => Ok(Some(Reply::Busy)),
+            8 if self == Self::MatchResult => Ok(Some(Reply::NoFinger)),
             code => Err(Error::Module(code)),
         }
     }
