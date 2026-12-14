@@ -3,6 +3,9 @@
 
 # FPM583F build history
 
+- **Biometric sessions.** Bind enrollment samples and match observations to
+  one channel, check physical slots before and after enrollment, and support
+  an optional FPM583F backend. Not enabled in firmware. **bcdDevice → 0x0C00.**
 - **FPM583F switched power.** Keep shutdown off the match path. Wait for
   finger release, ordinary sleep and low TOUCHOUT before power-off. The
   board adapter is not enabled yet. **bcdDevice → 0x0BFF.**

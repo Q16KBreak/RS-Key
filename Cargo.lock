@@ -1984,6 +1984,13 @@ name = "rsk-bench"
 version = "0.1.0"
 
 [[package]]
+name = "rsk-bio"
+version = "0.1.0"
+dependencies = [
+ "rsk-fpm583f",
+]
+
+[[package]]
 name = "rsk-bip39"
 version = "0.1.0"
 dependencies = [

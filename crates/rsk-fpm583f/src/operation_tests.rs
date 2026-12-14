@@ -191,6 +191,7 @@ fn scan(before: u16, occupied: &[u16], after: u16) -> Result<Inventory, Failure>
 fn inventory_reads_every_physical_slot_without_extra_delays() -> Result<(), Failure> {
     let occupied = [0, 1, 63, 64, 99];
     let slots = scan(5, &occupied, 5)?;
+    assert_eq!(slots.mask(), 3 | (1 << 63) | (1 << 64) | (1 << 99));
     for id in 0..SLOT_COUNT {
         assert_eq!(slots.contains(Slot(id)), occupied.contains(&id));
     }
