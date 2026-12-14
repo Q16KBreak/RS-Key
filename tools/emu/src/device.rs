@@ -108,6 +108,7 @@ impl Hooks<EmuStore> for EmuHooks {
 }
 
 pub struct Config {
+    pub fingerprint: Option<Receiver<String>>,
     pub store: Option<PathBuf>,
     pub presence: PresenceMode,
     /// Serve the trusted display in a window; presence becomes an on-screen hold.
@@ -542,6 +543,13 @@ async fn serve<PR: rsk_sdk::UserPresence + 'static>(
     // One FIDO session state for the whole device, as the firmware worker holds it:
     // the CTAPHID handler and the CCID FIDO applet borrow the same cell.
     let fido_state = RefCell::new(rsk_fido::FidoState::new());
+    if let Some(lines) = cfg.fingerprint {
+        fido_state.borrow_mut().fingerprint = Some(crate::fingerprint::reader(
+            lines,
+            signals.clone(),
+            links.attach.clone(),
+        ));
+    }
     let mut ctap = AppletHandler::new(
         fs,
         rng,

@@ -110,6 +110,7 @@ fn bench_with(name: &str, presence: PresenceMode) -> (PathBuf, Jobs, Arc<Signals
 fn boot(path: &Path, presence: PresenceMode) -> (Jobs, Arc<Signals>, JoinHandle<()>) {
     let (jobs, requests) = job_queue();
     let cfg = Config {
+        fingerprint: None,
         store: Some(path.to_path_buf()),
         presence,
         display: false,
@@ -366,6 +367,7 @@ fn a_waiting_request_is_answered_before_the_panels_reboot() {
     let links = PanelLinks::default();
     let (jobs, requests) = job_queue();
     let cfg = Config {
+        fingerprint: None,
         store: None,
         presence: PresenceMode::Instant,
         display: false,
