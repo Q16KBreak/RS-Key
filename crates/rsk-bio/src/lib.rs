@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 RS-Key contributors
 
-//! One worker owns the sensor. These are observations, never CTAP grants:
-//! the caller must still check the live binding, retry state and permissions.
+//! One worker owns the sensor and shares the retry budget across transports.
+//! A bound match is still an observation, not a CTAP grant.
 
 #![cfg_attr(not(test), no_std)]
 #![deny(
@@ -14,6 +14,13 @@
 )]
 
 use core::num::NonZeroU32;
+
+mod bindings;
+mod directory;
+mod records;
+pub use bindings::{Event, Pending, Receipt};
+pub use directory::{MAX_RETRIES, configured, restore_after_pin, retries};
+pub use records::StoreError;
 
 #[cfg(any(test, feature = "fpm583f"))]
 mod fpm583f;
@@ -30,8 +37,8 @@ pub enum Channel {
 /// A slot reserved by the directory, not the ID suggested by the module.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reservation {
-    pub slot: u16,
-    pub generation: NonZeroU32,
+    slot: u16,
+    generation: NonZeroU32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,10 +76,13 @@ pub enum Error<E> {
     InventoryChanged,
     Unexpected,
     Sensor(E),
+    Store(StoreError),
 }
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum Observation {
+enum Observation {
+    Inventory { slots: u128, deadline_ms: u64 },
+    Conflict(u128),
     Sample { remaining: u8 },
     Stored(Reservation),
     Candidate { slot: u16, generation: NonZeroU32 },
@@ -88,6 +98,7 @@ struct Enrollment {
 
 #[derive(Clone, Copy)]
 enum Step {
+    Reconcile,
     Inspect(Enrollment),
     Capture(Enrollment),
     Next(Enrollment),
@@ -124,9 +135,20 @@ impl<S: Sensor> Service<S> {
         self.session.is_none().then_some(&mut self.sensor)
     }
 
-    /// The caller reserves the slot durably before the first capture. Inventory
-    /// includes all previously bound physical slots, not the new reservation.
-    pub fn enroll(
+    /// Check availability before reserving a slot or changing persistent state.
+    fn prepare(&mut self, now_ms: u64, deadline_ms: u64) -> Result<u64, Error<S::Error>> {
+        self.expire(now_ms)?;
+        if self.session.is_some() {
+            return Err(Error::Busy);
+        }
+        if now_ms >= deadline_ms {
+            return Err(Error::Timeout);
+        }
+        Ok(deadline_ms.min(now_ms.saturating_add(SESSION_MS)))
+    }
+
+    /// The expected inventory excludes the newly reserved slot.
+    fn enroll(
         &mut self,
         channel: Channel,
         reservation: Reservation,
@@ -142,7 +164,7 @@ impl<S: Sensor> Service<S> {
             before: inventory,
             sample: 1,
         };
-        self.begin(
+        self.start(
             channel,
             Step::Inspect(enrollment),
             Command::Inventory,
@@ -153,7 +175,7 @@ impl<S: Sensor> Service<S> {
 
     /// Use a fresh directory snapshot for each request. A returned candidate
     /// carries its generation so revocation can be checked again at commit.
-    pub fn identify(
+    fn identify(
         &mut self,
         channel: Channel,
         authorized: u16,
@@ -164,7 +186,8 @@ impl<S: Sensor> Service<S> {
         if authorized == 0 {
             return Err(Error::InventoryChanged);
         }
-        self.begin(
+        let deadline_ms = self.prepare(now_ms, deadline_ms)?;
+        self.start(
             channel,
             Step::Identify {
                 authorized,
@@ -176,7 +199,7 @@ impl<S: Sensor> Service<S> {
         )
     }
 
-    fn begin(
+    fn start(
         &mut self,
         channel: Channel,
         step: Step,
@@ -184,14 +207,6 @@ impl<S: Sensor> Service<S> {
         now_ms: u64,
         deadline_ms: u64,
     ) -> Result<(), Error<S::Error>> {
-        self.expire(now_ms)?;
-        if self.session.is_some() {
-            return Err(Error::Busy);
-        }
-        let deadline_ms = deadline_ms.min(now_ms.saturating_add(SESSION_MS));
-        if now_ms >= deadline_ms {
-            return Err(Error::Timeout);
-        }
         self.sensor
             .start(command, now_ms, deadline_ms)
             .map_err(Error::Sensor)?;
@@ -271,7 +286,7 @@ impl<S: Sensor> Service<S> {
         Ok(())
     }
 
-    pub fn poll(
+    fn poll_sensor(
         &mut self,
         channel: Channel,
         now_ms: u64,
@@ -286,9 +301,15 @@ impl<S: Sensor> Service<S> {
             return Ok(None);
         };
         let result = match (session.step, reading) {
+            (Step::Reconcile, Reading::Inventory(slots)) => {
+                return Ok(Some(Observation::Inventory {
+                    slots,
+                    deadline_ms: session.deadline_ms,
+                }));
+            }
             (Step::Inspect(enrollment), Reading::Inventory(slots)) => {
                 if slots != u128::from(enrollment.before) {
-                    return Err(Error::InventoryChanged);
+                    return Ok(Some(Observation::Conflict(slots)));
                 }
                 self.capture(&mut session, enrollment, now_ms)?;
                 None
@@ -314,7 +335,7 @@ impl<S: Sensor> Service<S> {
             (Step::Confirm(enrollment), Reading::Inventory(slots)) => {
                 let changed = slots ^ u128::from(enrollment.before);
                 if changed != 1 << enrollment.reservation.slot {
-                    return Err(Error::InventoryChanged);
+                    return Ok(Some(Observation::Conflict(slots)));
                 }
                 return Ok(Some(Observation::Stored(enrollment.reservation)));
             }

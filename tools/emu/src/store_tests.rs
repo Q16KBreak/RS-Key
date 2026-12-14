@@ -6,6 +6,66 @@ use rsk_fs::Storage;
 use rsk_fs::storage::StorageState;
 
 #[test]
+fn small_flash_v2_import_keeps_legacy_biometric_and_credential_records() {
+    let main = 0..896 * 1024;
+    let counter = main.end..main.end + 128 * 1024;
+    let flash = FlashFile::open(None, None).unwrap();
+    let mut legacy = rsk_store::SeqStorage::new(
+        flash.clone(),
+        main.clone(),
+        counter.clone(),
+        Cache::new_uncached(),
+        Cache::new_uncached(),
+    );
+    // Pre-v2 payloads, including a named template older than the directory.
+    legacy
+        .write(0xC200, &[1, 0, 7, 0, 0, 0, 191, 74, 73, 231])
+        .unwrap();
+    legacy.write(0xC201, &[1, 0, 190, 35, 194, 88]).unwrap();
+    legacy
+        .write(
+            0xC213,
+            &[
+                1, 3, 5, 0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 6, 229,
+                143, 179, 230, 137, 139, 12, 237, 34, 142,
+            ],
+        )
+        .unwrap();
+    legacy.write(0x1092, &[1, 2, 253]).unwrap();
+    legacy.write(0xCF00, b"credential slot").unwrap();
+    let count = rsk_fs::counter::EF_COUNTER.get();
+    legacy.write(count, &71_u32.to_le_bytes()).unwrap();
+    drop(legacy);
+
+    for epoch in [1, 2] {
+        let source = rsk_store::authenticated::KeySource::new(
+            rsk_crypto::sha256(b"RSKEMU01"),
+            blank_root,
+            false,
+        );
+        let mut store = EmuStore::new_unmounted(
+            flash.clone(),
+            main.clone(),
+            counter.clone(),
+            source,
+            main_cache,
+        );
+        store.boot([epoch; 16]).unwrap();
+        assert_eq!(store.state(), StorageState::Ready);
+        let mut fs = rsk_fs::Fs::new(store);
+        fs.scan();
+        assert_eq!(rsk_bio::configured(&mut fs), Ok(true));
+        assert_eq!(rsk_bio::retries(&mut fs), Ok(Some(2)));
+        let mut credential = [0; 15];
+        assert_eq!(fs.read(0xCF00, &mut credential), Some(15));
+        assert_eq!(&credential, b"credential slot");
+        let mut counter_bytes = [0; 4];
+        assert_eq!(fs.read(count, &mut counter_bytes), Some(4));
+        assert_eq!(u32::from_le_bytes(counter_bytes), 71);
+    }
+}
+
+#[test]
 fn existing_legacy_image_migrates_on_open_and_keeps_its_geometry_and_values() {
     let path = std::env::temp_dir().join(format!("rsk-auto-legacy-{}.store", std::process::id()));
     assert!(!path.exists());

@@ -41,7 +41,7 @@ cd "$(dirname "$0")/.."
 # `--harness-timeout 5m` below is the tripwire on that claim: a harness that
 # grows past it fails the PR row rather than quietly making every pull request
 # wait, and the answer is to move its crate to SLOW, not to raise the cap.
-FAST="rsk-sdk rsk-fs rsk-crypto rsk-openpgp rsk-otp rsk-piv rsk-oath rsk-usb rsk-ui rsk-led rsk-slip39 rsk-bip39 rsk-device rsk-fpm583f"
+FAST="rsk-sdk rsk-fs rsk-crypto rsk-openpgp rsk-otp rsk-piv rsk-oath rsk-usb rsk-ui rsk-led rsk-slip39 rsk-bip39 rsk-device rsk-fpm583f rsk-bio"
 
 # SLOW: the arithmetic and the state sequences. `rsk-phy` carries
 # `serialize_parse_roundtrip` (18m35s measured 2026-08-26; 27m42s in 2026-08-13's
@@ -87,7 +87,7 @@ HEAVY="rsk-phy"
 # deliberate change and not one to make while reading the clock.
 LIGHT1="rsk-fido rsk-ui rsk-piv rsk-oath"
 LIGHT2="rsk-rsa rsk-device rsk-fs rsk-crypto rsk-bip39"
-LIGHT3="rsk-mldsa rsk-led rsk-sdk rsk-openpgp rsk-usb rsk-otp rsk-slip39 rsk-fpm583f"
+LIGHT3="rsk-mldsa rsk-led rsk-sdk rsk-openpgp rsk-usb rsk-otp rsk-slip39 rsk-fpm583f rsk-bio"
 
 # Three hand-written lists can drift the way `without_heavy()`'s one could not: a
 # crate that gains its first harness joins FAST, and `all`, and no shard at all —
@@ -131,16 +131,16 @@ STATEFUL="rsk-fido rsk-fs"
 # they are a consistency check against the tree, not a ratchet against history:
 # deleting a harness and pasting the new number is self-consistent, and only
 # the diff shows it.
-FLOOR_pr=76
+FLOOR_pr=77
 FLOOR_state=33
-FLOOR_all=109
+FLOOR_all=110
 # The four weekly rows partition `all`, so these sum to FLOOR_all and the guard
 # checks each against the tree the same way. A harness that moves between shards
 # has to move a number with it.
 FLOOR_heavy=5
 FLOOR_light1=36
 FLOOR_light2=34
-FLOOR_light3=34
+FLOOR_light3=35
 
 # Source-level `kani::cover!`s each tier must report on. Kani 0.67.0 has no
 # `--fail-uncoverable`, so an unsatisfiable cover prints "N of M cover properties
@@ -149,13 +149,13 @@ FLOOR_light3=34
 # is caught on its own (the row fails when the per-check listing is absent); the
 # floor is for the partial case, a cover that stopped being reported while the
 # rest still are. Counted from source by the same guard as the floors above.
-COVERS_pr=61
+COVERS_pr=62
 COVERS_state=39
-COVERS_all=90
+COVERS_all=91
 COVERS_heavy=1
 COVERS_light1=38
 COVERS_light2=14
-COVERS_light3=37
+COVERS_light3=38
 
 # `kani::cover!` properties CBMC may report unsatisfied while their source-level
 # cover is still reached. One `cover!` becomes several properties wherever the

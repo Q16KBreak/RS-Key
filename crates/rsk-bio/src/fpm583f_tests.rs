@@ -2,9 +2,10 @@
 // Copyright (C) 2026 RS-Key contributors
 
 use super::*;
-use crate::{Channel, Observation as Event, Reservation, Service};
+use crate::{Channel, Event, Service};
 use core::num::NonZeroU32;
 use rsk_fpm583f::uart::{IoError, Uart};
+use rsk_fs::{Fs, storage::ram::RamStorage};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -33,7 +34,7 @@ impl Uart for Port {
             .push(u16::from_be_bytes([*a, *b]));
         let data: &[u8] = match (*a, *b, args) {
             (2, 3, []) => &[0, u8::from(self.saved)],
-            (1, 0x33, [0, slot]) => &[u8::from(self.saved && *slot == 3), 0, *slot],
+            (1, 0x33, [0, slot]) => &[u8::from(self.saved && *slot == 0), 0, *slot],
             (1, 0x35, []) => &[u8::from(core::mem::take(&mut self.held))],
             (1, 0x11, [n]) if *n == self.samples + 1 && !self.held => {
                 self.samples = *n;
@@ -41,16 +42,16 @@ impl Uart for Port {
                 &[]
             }
             (1, 0x12, []) => &[0, 9, if self.samples == 2 { 100 } else { 50 }],
-            (1, 0x13, [0, 3]) => {
+            (1, 0x13, [0, 0]) => {
                 self.saved = true;
                 &[]
             }
-            (1, 0x14, []) => &[0, 3],
+            (1, 0x14, []) => &[0, 0],
             (1, 0x21, []) if self.saved && !self.held => {
                 self.held = true;
                 &[]
             }
-            (1, 0x22, []) => &[0, 1, 0, 42, 0, 3],
+            (1, 0x22, []) => &[0, 1, 0, 42, 0, 0],
             _ => return Err(IoError::Framing),
         };
         let mut app = vec![0, 0, 0, 0, *a, *b, 0, 0, 0, 0];
@@ -92,10 +93,14 @@ impl SwitchedUart for Port {
 
 const HID: Channel = Channel::Hid(NonZeroU32::MIN);
 
-fn run(service: &mut Service<Module<Port>>, now: &mut u64) -> Result<Event, crate::Error<Failure>> {
+fn run(
+    service: &mut Service<Module<Port>>,
+    fs: &mut Fs<RamStorage>,
+    now: &mut u64,
+) -> Result<Event, crate::Error<Failure>> {
     loop {
         *now += 1;
-        if let Some(result) = service.poll(HID, *now)? {
+        if let Some(result) = service.poll(fs, HID, *now)? {
             return Ok(result);
         }
     }
@@ -122,32 +127,44 @@ fn enroll_and_match_twice_through_the_uart_adapter() -> Result<(), crate::Error<
     let mut now = 200;
     module.poll(now).map_err(crate::Error::Sensor)?;
     let mut service = Service::new(module);
-    let generation = NonZeroU32::MIN;
-    let binding = Reservation {
-        slot: 3,
-        generation,
-    };
-    service.enroll(HID, binding, 0, now, 5000)?;
+    let mut fs = Fs::new(RamStorage::new());
+    let pending = service.begin_enrollment(&mut fs, HID, [7; 12], now, 5000)?;
     assert_eq!(
-        run(&mut service, &mut now)?,
+        run(&mut service, &mut fs, &mut now)?,
         Event::Sample {
             remaining: ENROLL_SAMPLES - 1
         }
     );
-    service.next_sample(HID, binding, now, 5000)?;
-    assert_eq!(run(&mut service, &mut now)?, Event::Stored(binding));
+    service.next_sample(HID, pending.reservation(), now, 5000)?;
+    let Event::Stored(receipt) = run(&mut service, &mut fs, &mut now)? else {
+        return Err(crate::Error::Unexpected);
+    };
+    assert_eq!(crate::configured(&mut fs), Ok(false));
+    pending
+        .publish(&mut fs, receipt)
+        .map_err(crate::Error::Store)?;
+    let mut fs = Fs::new(fs.into_storage());
+    assert_eq!(crate::configured(&mut fs), Ok(true));
     for _ in 0..2 {
         commands.borrow_mut().clear();
-        service.identify(HID, 1 << 3, generation, now, 5000)?;
+        service.verify(HID, now, 5000)?;
         assert_eq!(
-            run(&mut service, &mut now)?,
-            Event::Candidate {
-                slot: 3,
-                generation
+            run(&mut service, &mut fs, &mut now)?,
+            Event::Matched {
+                generation: NonZeroU32::MIN
             }
         );
-        // Held, released, start, result. No inventory scan or sleep on the match path.
-        assert_eq!(*commands.borrow(), [0x0135, 0x0135, 0x0121, 0x0122]);
+        // One preflight scan, then held, released, start, result. No scan after the match.
+        assert_eq!(
+            commands.borrow().iter().filter(|&&c| c == 0x0133).count(),
+            100
+        );
+        assert!(
+            commands
+                .borrow()
+                .ends_with(&[0x0135, 0x0135, 0x0121, 0x0122])
+        );
+        assert_eq!(crate::retries(&mut fs), Ok(Some(crate::MAX_RETRIES)));
     }
     Ok(())
 }
