@@ -202,7 +202,7 @@ the worker runs a scrubbed reboot.
 tests. The diagram and its dependency counts are checked against the
 workspace manifests.
 
-![Crate dependency layers: 32 crates in 10 tiers, from the 3 device binaries at the top, down through the 8 applets, to the 1 secrets crate at the bottom. All 133 in-workspace dependencies point strictly downward, and applet-to-applet edges number 0.](images/crate-graph.svg)
+![Crate dependency layers: 33 crates in 10 tiers, from the 3 device binaries at the top, down through the 8 applets, to the 1 secrets crate at the bottom. All 133 in-workspace dependencies point strictly downward, and applet-to-applet edges number 0.](images/crate-graph.svg)
 
 | Crate | Role |
 |---|---|
@@ -212,6 +212,7 @@ workspace manifests.
 | `rsk-device` | Applet composition, dispatch and capability gates, transport sessions, presence arbitration and reboot requests |
 | `rsk-sdk` | APDU and BER-TLV codecs, applet dispatch, status words, RNG and presence traits |
 | `rsk-usb` | CTAPHID and CCID transport state, USB identity and the shared worker ABI |
+| `rsk-fpm583f` | FPM583F UART codec, enrollment and match sequencing; not linked into the default firmware. Module replies are not proof of user verification. |
 | `rsk-fido` | CTAP2 and U2F, credential and PIN/UV policy, extensions, attestation and seed management |
 | `rsk-openpgp` | OpenPGP card data, PIN state, key lifecycle, crypto and attestation |
 | `rsk-piv` | PIV slot policies, PIN and management authentication, key and certificate lifecycle and private operations |

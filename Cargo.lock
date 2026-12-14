@@ -2114,6 +2114,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsk-fpm583f"
+version = "0.1.0"
+
+[[package]]
 name = "rsk-fs"
 version = "0.1.0"
 dependencies = [

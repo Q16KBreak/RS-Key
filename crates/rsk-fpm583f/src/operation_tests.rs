@@ -1,0 +1,179 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright (C) 2026 RS-Key contributors
+
+use super::*;
+use crate::{HEADER, PASSWORD, checksum};
+
+fn response(request: Request, status: u32, data: &[u8]) -> Vec<u8> {
+    let mut app = PASSWORD.to_vec();
+    app.extend_from_slice(&request.command());
+    app.extend_from_slice(&status.to_be_bytes());
+    app.extend_from_slice(data);
+    app.push(checksum(&app));
+    let mut frame = HEADER.to_vec();
+    let len = u16::try_from(app.len()).expect("short module reply");
+    frame.extend_from_slice(&len.to_be_bytes());
+    frame.push(checksum(&frame));
+    frame.extend(app);
+    frame
+}
+
+fn deliver(
+    op: &mut Operation,
+    now: u64,
+    request: Request,
+    status: u32,
+    data: &[u8],
+) -> Result<Option<Observation>, Failure> {
+    assert_eq!(op.next_request(now)?, Some(request));
+    assert_eq!(op.next_request(now)?, None);
+    let bytes = response(request, status, data);
+    let (prefix, _) = bytes.split_at(bytes.len() - 1);
+    assert_eq!(op.receive(now, prefix)?, None);
+    op.receive(now, &bytes)
+}
+
+#[test]
+fn two_matches_require_two_releases_and_consume_each_reply_once() -> Result<(), Failure> {
+    for start in [0, 1000] {
+        let mut op = Operation::verify(start, start + 900);
+        assert_eq!(deliver(&mut op, start, Request::Finger, 0, &[1])?, None);
+        assert_eq!(op.next_request(start + 199)?, None);
+        let now = start + 200;
+        assert_eq!(deliver(&mut op, now, Request::Finger, 0, &[0])?, None);
+        assert_eq!(deliver(&mut op, now, Request::Match, 0, &[])?, None);
+        assert_eq!(deliver(&mut op, now, Request::MatchResult, 4, &[])?, None);
+        assert_eq!(op.next_request(now + 199)?, None);
+        let result = deliver(
+            &mut op,
+            now + 200,
+            Request::MatchResult,
+            0,
+            &[0, 1, 0x27, 15, 0, 3],
+        )?;
+        assert_eq!(
+            result,
+            Some(Observation::Matched {
+                slot: Slot(3),
+                score: 9999
+            })
+        );
+        assert_eq!(op.next_request(now + 200), Err(Failure::Closed));
+        assert_eq!(
+            op.receive(
+                now + 200,
+                &response(Request::MatchResult, 0, &[0, 1, 0, 0, 0, 3])
+            ),
+            Err(Failure::Closed)
+        );
+    }
+    Ok(())
+}
+
+fn capture(sample: u8) -> Result<Operation, Failure> {
+    let mut op = Operation::capture(Slot(3), sample, 0, 500).map_err(Failure::Protocol)?;
+    assert_eq!(deliver(&mut op, 0, Request::Finger, 0, &[0])?, None);
+    assert_eq!(deliver(&mut op, 0, Request::Capture(sample), 0, &[])?, None);
+    Ok(op)
+}
+
+#[test]
+fn save_only_a_completed_capture_to_the_reserved_slot() -> Result<(), Failure> {
+    for n in 1..ENROLL_SAMPLES {
+        let mut op = capture(n)?;
+        let result = deliver(&mut op, 5, Request::CaptureResult, 0, &[0, 1, n * 16])?;
+        assert_eq!(
+            result,
+            Some(Observation::Sample {
+                remaining: ENROLL_SAMPLES - n
+            })
+        );
+        assert_eq!(op.next_request(6), Err(Failure::Closed));
+    }
+    let mut op = capture(ENROLL_SAMPLES)?;
+    assert_eq!(
+        deliver(&mut op, 5, Request::CaptureResult, 0, &[0, 1, 100])?,
+        None
+    );
+    assert_eq!(deliver(&mut op, 5, Request::Save(Slot(3)), 0, &[])?, None);
+    let saved = deliver(&mut op, 6, Request::SaveResult(Slot(3)), 0, &[0, 3])?;
+    assert_eq!(saved, Some(Observation::Saved(Slot(3))));
+    Ok(())
+}
+
+#[test]
+fn incomplete_and_misdirected_saves_fail_closed() -> Result<(), Failure> {
+    let mut op = capture(ENROLL_SAMPLES)?;
+    assert_eq!(
+        deliver(&mut op, 5, Request::CaptureResult, 0, &[0, 1, 99]),
+        Err(Failure::Incomplete)
+    );
+    assert_eq!(op.next_request(6), Err(Failure::Closed));
+    let mut op = capture(3)?;
+    deliver(&mut op, 5, Request::CaptureResult, 0, &[0, 1, 100])?;
+    deliver(&mut op, 5, Request::Save(Slot(3)), 0, &[])?;
+    assert_eq!(
+        deliver(&mut op, 6, Request::SaveResult(Slot(3)), 0, &[0, 1]),
+        Err(Failure::Protocol(Error::Slot))
+    );
+    Ok(())
+}
+
+#[test]
+fn stale_cancelled_and_late_frames_cannot_finish_a_match() -> Result<(), Failure> {
+    let bytes = response(Request::MatchResult, 0, &[0, 1, 0, 0, 0, 3]);
+    let mut unsolicited = Operation::verify(0, 100);
+    assert_eq!(unsolicited.receive(0, &bytes), Err(Failure::Unexpected));
+    for (now, cancel, error) in [
+        (5, true, Failure::Closed),
+        (100, false, Failure::Timeout),
+        (3, false, Failure::Timeout),
+    ] {
+        let mut op = Operation::verify(0, 100);
+        deliver(&mut op, 1, Request::Finger, 0, &[0])?;
+        deliver(&mut op, 2, Request::Match, 0, &[])?;
+        assert_eq!(op.next_request(4)?, Some(Request::MatchResult));
+        if cancel {
+            op.cancel();
+        }
+        assert_eq!(op.receive(now, &bytes), Err(error));
+        assert_eq!(op.receive(6, &bytes), Err(Failure::Closed));
+    }
+    Ok(())
+}
+
+#[test]
+fn a_mismatch_or_capture_timeout_does_not_rearm_matching() -> Result<(), Failure> {
+    let mut op = Operation::verify(0, 1000);
+    deliver(&mut op, 1, Request::Finger, 0, &[0])?;
+    deliver(&mut op, 2, Request::Match, 0, &[])?;
+    assert_eq!(
+        deliver(&mut op, 3, Request::MatchResult, 0, &[0; 6])?,
+        Some(Observation::NoMatch)
+    );
+    assert_eq!(op.next_request(203), Err(Failure::Closed));
+    let request = Request::CaptureResult;
+    assert_eq!(
+        request.decode(&response(request, 8, &[])),
+        Err(Error::Module(8))
+    );
+    Ok(())
+}
+
+#[test]
+fn do_not_retry_start_commands_or_use_data_from_a_failed_query() -> Result<(), Failure> {
+    let mut op = Operation::verify(0, 100);
+    deliver(&mut op, 1, Request::Finger, 0, &[0])?;
+    assert_eq!(
+        deliver(&mut op, 2, Request::Match, 4, &[]),
+        Err(Failure::Unexpected)
+    );
+    let mut op = Operation::verify(0, 100);
+    deliver(&mut op, 1, Request::Finger, 0, &[0])?;
+    deliver(&mut op, 2, Request::Match, 0, &[])?;
+    assert_eq!(
+        deliver(&mut op, 3, Request::MatchResult, 0x0a, &[0, 1, 0, 0, 0, 3]),
+        Err(Failure::Protocol(Error::Module(0x0a)))
+    );
+    Ok(())
+}

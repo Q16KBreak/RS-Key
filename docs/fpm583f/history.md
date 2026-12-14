@@ -1,0 +1,9 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright (C) 2026 RS-Key contributors -->
+
+# FPM583F build history
+
+- **FPM583F UART codec and operations.** Add a host-tested codec for template
+  queries, enrollment and matching. Each capture checks for finger release
+  and supports cancellation and a deadline. No sensor is enabled in firmware
+  yet. **bcdDevice → 0x0BFD.**
