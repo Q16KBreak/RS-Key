@@ -157,6 +157,49 @@ fn another_transport_cannot_finish_or_cancel_and_rotation_retires_the_session() 
 }
 
 #[test]
+fn u2f_on_a_display_still_needs_the_pin_pad_with_a_reader_attached() {
+    use crate::consts::{CTAP_REGISTER, EF_ALWAYS_UV};
+    use rsk_sdk::{apdu::Apdu, sw::Sw};
+
+    struct Pad;
+    impl crate::UserPresence for Pad {
+        fn request(&mut self, _: crate::Confirm<'_>) -> crate::Presence {
+            crate::Presence::Confirmed
+        }
+        fn shows_confirm(&self) -> bool {
+            true
+        }
+        fn uv_available(&self) -> bool {
+            true
+        }
+        fn collect_pin(&mut self, _: usize, _: &mut [u8]) -> crate::PinEntry {
+            crate::PinEntry::Declined
+        }
+    }
+
+    let (mut a, clock) = device();
+    let next = begin(&mut a);
+    clock.now.set(2000);
+    assert_ok(&a.send(CTAP_BIO_ENROLLMENT, &next));
+    a.fs.put(EF_ALWAYS_UV, &[1]).unwrap();
+    let mut ctx = crate::Ctx {
+        dev: super::dev(),
+        fs: &mut a.fs,
+        rng: &mut a.rng,
+        state: &mut a.state,
+        now_ms: clock.now.get(),
+        presence: &mut Pad,
+    };
+    let mut bytes = [0; 69];
+    bytes[..5].copy_from_slice(&[0, CTAP_REGISTER, 0, 0, 64]);
+    let register = Apdu::parse(&bytes).unwrap();
+    assert_eq!(
+        crate::u2f::process_u2f(&mut ctx, &register, &mut [0; 1024]),
+        (Sw::CONDITIONS_NOT_SATISFIED, 0)
+    );
+}
+
+#[test]
 fn cancel_during_save_never_publishes_a_physical_slot() {
     let (mut a, clock) = device();
     let next = begin(&mut a);

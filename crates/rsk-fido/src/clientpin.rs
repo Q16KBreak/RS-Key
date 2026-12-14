@@ -726,7 +726,7 @@ pub(crate) fn builtin_uv_enabled<S: Storage>(fs: &mut Fs<S>, presence: &dyn User
 /// verifies the same EF_PIN as clientPIN and shares its retry budget. A short
 /// entry (below minPINLength) is refused by the pad without a verify, so it can't
 /// burn a retry; an actual mismatch does, exactly like a host PIN.
-fn builtin_uv<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>) -> Result<(), CtapError> {
+pub(crate) fn builtin_uv<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>) -> Result<(), CtapError> {
     builtin_uv_ready(ctx)?;
     if force_change_pending(ctx) {
         return Err(CtapError::PinPolicyViolation);

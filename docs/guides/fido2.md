@@ -1,11 +1,17 @@
 # FIDO2 / WebAuthn / U2F
 
-Build `0x0C02` adds optional reader support in the FIDO applet. No board
-profile enables it yet. With a reader, set a client PIN before enrolling a
-finger and keep the PIN for template management and recovery. Changing the
-finger used for a sign-in cannot grant permission to add a new one. A FIDO
-reset also erases the fingerprint directory, including after an upgrade from
-an earlier reader build.
+The [optional reader](../build.md#fingerprint-reader) uses standard CTAP
+BioEnrollment. Set a client PIN first, then use a fingerprint manager to add
+a finger. Lift and press again for each sample. Keep the PIN: it authorizes
+template management and restores the biometric retry budget. A sign-in
+cannot authorize adding a finger. Each new sign-in needs a fresh touch.
+With `alwaysUv` enabled, only a configured on-device PIN pad keeps U2F
+available. A fingerprint does not replace that PIN prompt.
+
+FIDO reset erases passkeys and the fingerprint directory, including after
+an upgrade from an earlier reader build. Only a reader-enabled build can
+also erase the physical templates. Do not use reset to remove one finger:
+use your manager's remove action instead.
 
 Build `0x0BEE` keeps a FIDO HID response while USB IN is temporarily blocked.
 After 500 ms without write progress, the transport also listens for a new

@@ -36,6 +36,8 @@ use rsk_fs::Fs;
 mod core1;
 #[cfg(feature = "display")]
 mod display;
+#[cfg(feature = "fingerprint-fpm583f")]
+mod fingerprint;
 mod flash_storage;
 mod handler;
 mod led;
@@ -185,6 +187,11 @@ const fn env_u32(s: &str) -> u32 {
 }
 const XOSC_DELAY_MULT: u32 = env_u32(env!("PK_XOSC_DELAY_MULT"));
 
+#[cfg(any(feature = "fingerprint-fpm583f", not(led_kind = "none")))]
+const fn reader_owns(pin: u8) -> bool {
+    cfg!(feature = "fingerprint-fpm583f") && pin <= 3
+}
+
 // Build-time LED defaults. The runtime `EF_PHY` record (PicoForge / `rsk hw`)
 // overrides each at boot; absent that, the LED behaves exactly as the build
 // flags say. Only a non-`none` build renders an LED, so these exist only there.
@@ -309,6 +316,11 @@ const _: () = {
 
     let mut i = 0;
     while i < DISPLAY_CTLS.len() {
+        #[cfg(feature = "fingerprint-fpm583f")]
+        assert!(
+            !reader_owns(DISPLAY_CTLS[i]),
+            "panel GPIO overlaps FPM583F GP0..3"
+        );
         let mut j = i + 1;
         while j < DISPLAY_CTLS.len() {
             assert!(DISPLAY_CTLS[i] != DISPLAY_CTLS[j], "duplicate panel GPIO");
@@ -327,6 +339,11 @@ const _: () = {
     }
 
     if BUILD_WAKE_ENABLED {
+        #[cfg(feature = "fingerprint-fpm583f")]
+        assert!(
+            !reader_owns(BUILD_WAKE_PIN),
+            "WAKE_PIN overlaps FPM583F GP0..3"
+        );
         assert!(
             !contains(HW_PINS, BUILD_WAKE_PIN),
             "WAKE_PIN overlaps hard-wired PIO/I2C1 pin 6/7/10/11"
@@ -665,6 +682,8 @@ async fn main(spawner: Spawner) {
         xosc.delay_multiplier = XOSC_DELAY_MULT;
     }
     let p = embassy_rp::init(config);
+    #[cfg(feature = "fingerprint-fpm583f")]
+    let reader = fingerprint::init(p.UART0, p.PIN_0, p.PIN_1, p.PIN_2, p.PIN_3);
 
     {
         use core::mem::MaybeUninit;
@@ -919,7 +938,7 @@ async fn main(spawner: Spawner) {
     let phy = _phy;
     let rng_ref = RNG_CELL.init(RefCell::new(rng));
 
-    let device_release: u16 = 0x0C04;
+    let device_release: u16 = 0x0C05;
 
     {
         let (manufacturer, product) = if usb_vid == YUBICO_VID {
@@ -1014,6 +1033,7 @@ async fn main(spawner: Spawner) {
             .as_ref()
             .and_then(|p| p.led_gpio)
             .filter(|&g| g <= 29)
+            .filter(|&g| !reader_owns(g))
             .filter(|&g| !(BUILD_PRESENCE_IS_GPIO && g == BUILD_PRESENCE_PIN))
             .filter(|&g| !(BUILD_LED_POWER_ENABLED && g == BUILD_LED_POWER_PIN))
             .filter(|&g| !(BUILD_USR_LED_ENABLED && g == BUILD_USR_LED_PIN))
@@ -1060,9 +1080,13 @@ async fn main(spawner: Spawner) {
                     };
                 }
                 let led = match led_gpio {
+                    #[cfg(not(feature = "fingerprint-fpm583f"))]
                     0 => gpio_pin!(p.PIN_0),
+                    #[cfg(not(feature = "fingerprint-fpm583f"))]
                     1 => gpio_pin!(p.PIN_1),
+                    #[cfg(not(feature = "fingerprint-fpm583f"))]
                     2 => gpio_pin!(p.PIN_2),
+                    #[cfg(not(feature = "fingerprint-fpm583f"))]
                     3 => gpio_pin!(p.PIN_3),
                     4 => gpio_pin!(p.PIN_4),
                     5 => gpio_pin!(p.PIN_5),
@@ -1122,9 +1146,13 @@ async fn main(spawner: Spawner) {
                     };
                 }
                 let ws2812 = match led_gpio {
+                    #[cfg(not(feature = "fingerprint-fpm583f"))]
                     0 => ws2812_pin!(p.PIN_0),
+                    #[cfg(not(feature = "fingerprint-fpm583f"))]
                     1 => ws2812_pin!(p.PIN_1),
+                    #[cfg(not(feature = "fingerprint-fpm583f"))]
                     2 => ws2812_pin!(p.PIN_2),
+                    #[cfg(not(feature = "fingerprint-fpm583f"))]
                     3 => ws2812_pin!(p.PIN_3),
                     4 => ws2812_pin!(p.PIN_4),
                     5 => ws2812_pin!(p.PIN_5),
@@ -1306,6 +1334,11 @@ async fn main(spawner: Spawner) {
     let (kvm, kvc) = (kvmain_range(), kvcnt_range());
     let kv_total = (kvm.end - kvm.start) + (kvc.end - kvc.start);
     let fido_state_ref = FIDO_STATE.init(RefCell::new(rsk_fido::FidoState::new()));
+    #[cfg(feature = "fingerprint-fpm583f")]
+    {
+        fido_state_ref.get_mut().fingerprint = Some(reader);
+        spawner.spawn(fingerprint::idle(fido_state_ref).unwrap());
+    }
     spawner.spawn(
         worker_task(
             WorkerInit {

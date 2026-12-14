@@ -38,8 +38,17 @@ class = "out-of-scope"
 reason = "flash-erase utility, runs once in a maintainer's hands; not part of the runtime security argument."
 
 [crate.rsk-fido]
-class = "state-modelled"
+class = "state-partial"
 model = "RSKeySecurityState"
+gap = "The core token model does not cover BioEnrollment permission, reader channel binding or the fingerprint template generation checked at token use. These belong with RSKeyBiometrics."
+
+[crate.rsk-bio]
+class = "state-unmodelled"
+planned = "RSKeyBiometrics: ownership of enrollment, retry debits, slot reconciliation and publication across interrupted saves and erases."
+
+[crate.rsk-fpm583f]
+class = "state-unmodelled"
+planned = "RSKeyBiometrics: one outstanding exchange, cancellation drain, finger release and switched power under the trusted UART assumption."
 
 [crate.rsk-device]
 class = "state-partial"

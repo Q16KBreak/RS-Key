@@ -195,6 +195,7 @@ CLAIM_ROWS=(
   "^bash scripts/build\\.sh( --features [a-z0-9,-]+)?$|gate|builds the combined S/NS image from pinned local sources without a board or signing key"
   "^env FLASH_SIZE=16M bash scripts/build\\.sh$|gate|builds the 16 MB combined image locally"
   "^env FLASH_SIZE=2M KVMAIN=896K bash scripts/build\\.sh$|gate|builds the documented 2 MB combined image locally"
+  "^env FLASH_SIZE=2M KVMAIN=896K bash scripts/build\\.sh --features fingerprint-fpm583f$|gate|builds the 2 MB fingerprint image locally without a reader or signing key"
   "^env LED_KIND=none FLASH_SIZE=16M DISPLAY_TP_CHIP=cst328 bash scripts/build\\.sh --features display$|gate|builds the combined display V1 image locally"
   "^env LED_KIND=none FLASH_SIZE=16M DISPLAY_TP_CHIP=cst3530 bash scripts/build\\.sh --features display$|gate|builds the combined display V2 image locally"
   "^cargo |gate|"

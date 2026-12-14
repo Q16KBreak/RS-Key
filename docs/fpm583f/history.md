@@ -3,6 +3,10 @@
 
 # FPM583F build history
 
+- **Optional board reader.** `fingerprint-fpm583f` connects the Secure
+  applet to UART0 and switched power on GP0–GP3. The default build reserves
+  none of these pins. The original protocol relies on a trusted physical
+  link. **bcdDevice → 0x0C05.**
 - **FPM583F lifecycle.** Verify single-template deletion and reset on the
   original UART protocol. Keep the reader warm between requests and defer
   sleep until enrollment or cancellation finishes. Board wiring remains
