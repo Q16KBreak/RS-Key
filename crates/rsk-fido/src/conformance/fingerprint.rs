@@ -22,6 +22,7 @@ struct Clock {
     idle: Cell<bool>,
     feedback: Cell<Option<bool>>,
     no_match: Cell<bool>,
+    touch: Cell<Option<Result<(), CtapError>>>,
 }
 
 impl Interaction for Clock {
@@ -70,6 +71,10 @@ impl Sensor for Port {
 }
 
 impl ManagedSensor for Port {
+    fn wait_touch(&mut self) -> Option<Result<(), CtapError>> {
+        self.0.touch.take()
+    }
+
     fn feedback(&mut self, success: bool) {
         self.0.feedback.set(Some(success));
     }
@@ -94,6 +99,69 @@ fn device() -> (Authr, &'static Clock) {
     a.state.channel = 7;
     a.state.fingerprint = Some(Reader::new(Box::leak(Box::new(Port(clock, None))), clock));
     (a, clock)
+}
+
+#[test]
+fn wake_touch_is_presence_only_and_cannot_approve_reset() {
+    use crate::consts::{CTAP_MAKE_CREDENTIAL, CTAP_RESET, CTAP_SELECTION, FLAG_UP, FLAG_UV};
+
+    let (mut a, clock) = device();
+    a.confirm = false;
+    let retries = rsk_bio::retries(&mut a.fs);
+    clock.touch.set(Some(Ok(())));
+    assert_eq!(
+        a.send(CTAP_RESET, &[]).status,
+        CtapError::UserActionTimeout.as_u8()
+    );
+    assert_eq!(clock.touch.get(), Some(Ok(())));
+    super::assert_ok_empty(&a.send(CTAP_SELECTION, &[]));
+    assert_eq!(clock.touch.get(), None);
+
+    clock.touch.set(Some(Ok(())));
+    let result = a.send(CTAP_MAKE_CREDENTIAL, &super::getassertion::mc_rk_request());
+    assert_ok(&result);
+    let flags = field_at(&result.body, 2).unwrap().bytes().unwrap()[32];
+    assert_eq!(flags & (FLAG_UP | FLAG_UV), FLAG_UP);
+    assert_eq!(rsk_bio::retries(&mut a.fs), retries);
+    assert_eq!(clock.feedback.get(), None);
+    assert!(!a.state.user_verified());
+}
+
+#[test]
+fn cancelled_or_failed_wake_never_falls_back_to_the_button() {
+    use crate::consts::CTAP_SELECTION;
+
+    let (mut a, clock) = device();
+    for (failure, expected) in [
+        (CtapError::KeepAliveCancel, CtapError::KeepAliveCancel),
+        (CtapError::UserActionTimeout, CtapError::UserActionTimeout),
+        (CtapError::Other, CtapError::OperationDenied),
+    ] {
+        clock.touch.set(Some(Err(failure)));
+        assert_eq!(a.send(CTAP_SELECTION, &[]).status, expected.as_u8());
+    }
+    // A backend with no wake input retains the original button path.
+    super::assert_ok_empty(&a.send(CTAP_SELECTION, &[]));
+}
+
+#[test]
+fn a_wake_edge_neither_substitutes_for_uv_nor_restores_retries() {
+    let (mut a, clock) = device();
+    let next = begin(&mut a);
+    clock.now.set(2000);
+    assert_ok(&a.send(CTAP_BIO_ENROLLMENT, &next));
+    clock.now.set(3000);
+    clock.no_match.set(true);
+    clock.touch.set(Some(Ok(())));
+    let request = uv_request(u64::from(PERM_GA), Some("example.com"));
+    let response = a.send(CTAP_CLIENT_PIN, &request);
+    assert_eq!(response.status, CtapError::UvInvalid.as_u8());
+    assert_eq!(clock.touch.get(), Some(Ok(())));
+    let remaining = Ok(Some(rsk_bio::MAX_RETRIES - 1));
+    assert_eq!(rsk_bio::retries(&mut a.fs), remaining);
+    a.confirm = false;
+    super::assert_ok_empty(&a.send(crate::consts::CTAP_SELECTION, &[]));
+    assert_eq!(rsk_bio::retries(&mut a.fs), remaining);
 }
 
 fn request(token: &[u8; 32], sub: u8, params: &[u8]) -> Vec<u8> {

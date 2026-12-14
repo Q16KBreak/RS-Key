@@ -3,6 +3,10 @@
 
 # FPM583F build history
 
+- **Low-power presence.** Tap the unlit FPM583F instead of BOOTSEL for
+  ordinary FIDO presence. Only a fresh touch during the prompt counts. No
+  fingerprint match or biometric retry is needed for this gesture. Reset,
+  management, dedicated buttons and displays are unchanged. **bcdDevice → 0x0C0A.**
 - **Fingerprint sign-in.** Keep silent credential selection (`up:false`)
   from spending the fingerprint touch before the actual registration or
   sign-in. This also covers clients reading a passkey's PRF output after

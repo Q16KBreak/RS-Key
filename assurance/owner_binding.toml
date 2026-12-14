@@ -115,6 +115,12 @@ statement = "The published images rebuild bit-identical per platform, per flake.
 # says so by checking one and only requiring the other to be non-empty.
 
 [[absent]]
+file = "crates/rsk-fido/src/fingerprint/policy.rs"
+function = "reader_channel_mismatch"
+basis = "cfg-gated"
+why = "Only rsk-fido/biometrics binds enrollment and fingerprint tokens to the issuing channel."
+
+[[absent]]
 file = "crates/rsk-fido/src/bio_enrollment.rs"
 function = "authenticate"
 basis = "cfg-gated"

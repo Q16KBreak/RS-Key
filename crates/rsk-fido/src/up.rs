@@ -12,7 +12,7 @@ use rsk_fs::Storage;
 
 use crate::consts::FLAG_UP;
 use crate::error::CtapError;
-use crate::{Confirm, Ctx, Rng};
+use crate::{Confirm, Ctx, Presence, Rng};
 
 mod sealed {
     pub trait Sealed {}
@@ -57,6 +57,23 @@ impl UpFlag {
 }
 
 impl<S: Storage, R: Rng> Ctx<'_, S, R> {
+    /// Only ordinary FIDO presence can use the reader's wake interrupt. Never
+    /// skip a trusted confirmation screen or substitute a touch for verification.
+    pub(crate) fn request_up(&mut self, confirm: Confirm<'_>) -> Presence {
+        #[cfg(any(test, feature = "biometrics"))]
+        if !self.presence.shows_confirm()
+            && let Some(reader) = &mut self.state.fingerprint
+            && let Some(outcome) = reader.wait_touch()
+        {
+            return outcome;
+        }
+        self.presence.request_ceremony(confirm)
+    }
+
+    pub(crate) fn require_up(&mut self, confirm: Confirm<'_>) -> Result<(), CtapError> {
+        Self::presence_result(self.request_up(confirm))
+    }
+
     /// The user-presence test: poll `ask` when there is one — a CTAPHID_CANCEL
     /// answers `KEEPALIVE_CANCEL`, any other refusal `OPERATION_DENIED`, and spends
     /// nothing — then spend the token if the request asserts `up`.
@@ -66,7 +83,7 @@ impl<S: Storage, R: Rng> Ctx<'_, S, R> {
         ask: Option<Confirm<'_>>,
     ) -> Result<UpFlag, CtapError> {
         if let Some(confirm) = ask {
-            self.require_presence(confirm)?;
+            self.require_up(confirm)?;
         }
         let up = req.asserts_up();
         if up {

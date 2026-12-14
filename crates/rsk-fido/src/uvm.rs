@@ -24,12 +24,10 @@ pub(crate) enum Method {
     Fingerprint(rsk_bio::Reservation),
 }
 
+#[cfg(any(test, feature = "biometrics"))]
 impl Method {
     pub(crate) fn is_fingerprint(self) -> bool {
-        #[cfg(any(test, feature = "biometrics"))]
-        return matches!(self, Self::Fingerprint(_));
-        #[cfg(not(any(test, feature = "biometrics")))]
-        false
+        matches!(self, Self::Fingerprint(_))
     }
 }
 

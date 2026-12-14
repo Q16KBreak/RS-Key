@@ -629,9 +629,7 @@ impl FidoState {
     /// Refines `RSKeySecurityState!NoTokenAfterInvalidation` — SEC-FIDO-003.
     pub fn reset_pin_uv_auth_token(&mut self, rng: &mut impl Rng) {
         #[cfg(any(test, feature = "biometrics"))]
-        if let Some(reader) = &mut self.fingerprint {
-            reader.abort();
-        }
+        self.abort_enrollment();
         self.cm.reset();
         rng.fill(&mut self.paut.token);
         self.paut.permissions = 0;
@@ -649,9 +647,7 @@ impl FidoState {
     /// timer at `now_ms` (CTAP 2.1 §6.5.5.7).
     pub fn begin_using_token(&mut self, user_is_present: bool, now_ms: u64) {
         #[cfg(any(test, feature = "biometrics"))]
-        if let Some(reader) = &mut self.fingerprint {
-            reader.token_channel = self.channel;
-        }
+        self.bind_reader_channel();
         self.paut.user_present = user_is_present;
         self.paut.user_verified = true;
         self.paut.uv_method = crate::uvm::Method::PasscodeExternal;
@@ -678,17 +674,17 @@ impl FidoState {
     pub fn consume_after_user_presence(&mut self) {
         if self.paut.in_use {
             #[cfg(any(test, feature = "biometrics"))]
-            if let Some(reader) = &mut self.fingerprint {
-                reader.abort();
-            }
+            self.abort_enrollment();
             self.paut.permissions &= PERM_LBW;
             self.paut.user_present = false;
             self.paut.user_verified = false;
             // Keep the issuing channel and template binding enforceable for
             // remaining lbw fragments, not the spent ceremony's UP or UV.
-            if self.paut.permissions == 0 || !self.paut.uv_method.is_fingerprint() {
-                self.paut.uv_method = crate::uvm::Method::None;
+            #[cfg(any(test, feature = "biometrics"))]
+            if self.paut.permissions != 0 && self.paut.uv_method.is_fingerprint() {
+                return;
             }
+            self.paut.uv_method = crate::uvm::Method::None;
         }
     }
 
@@ -698,9 +694,7 @@ impl FidoState {
     /// Refines `RSKeySecurityState!NoTokenAfterInvalidation` — SEC-FIDO-003.
     pub fn stop_using_token(&mut self) {
         #[cfg(any(test, feature = "biometrics"))]
-        if let Some(reader) = &mut self.fingerprint {
-            reader.abort();
-        }
+        self.abort_enrollment();
         self.paut.in_use = false;
         self.paut.permissions = 0;
         self.paut.has_rp_id = false;
@@ -792,12 +786,7 @@ impl FidoState {
     /// Verify a `pinUvAuthParam` MAC over `data` under the current token.
     pub fn verify_token(&self, proto: PinProto, data: &[u8], param: &[u8]) -> bool {
         #[cfg(any(test, feature = "biometrics"))]
-        if (self.paut.permissions & PERM_BE != 0 || self.paut.uv_method.is_fingerprint())
-            && self
-                .fingerprint
-                .as_ref()
-                .is_none_or(|reader| reader.token_channel != self.channel)
-        {
+        if self.reader_channel_mismatch() {
             return false;
         }
         pinproto::verify(proto, &self.paut.token, data, param)

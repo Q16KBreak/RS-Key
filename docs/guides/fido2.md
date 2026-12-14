@@ -12,8 +12,15 @@ Windows can request permission to write the key's shared large-blob array
 when registering or using a passkey. The reader accepts this combined request
 for a specific site, but a fingerprint cannot grant standalone write access.
 
-With `fingerprint-fpm583f` the board status LED stays off. On readers with
-RGB control, lift your finger and wait for solid blue before pressing. Follow
+With `fingerprint-fpm583f` the board status LED stays off. When a client asks
+only for a touch, tap the **unlit reader** instead of BOOTSEL. Any finger
+works: this proves presence, not identity, and does not use a biometric
+retry. Lift between requests and wait for each new prompt. A finger already
+resting on the reader cannot confirm the next request. Reset and management
+still use the button; a configured display or dedicated button takes priority.
+
+For enrollment or fingerprint verification on readers with RGB control,
+lift your finger and wait for solid blue before pressing. Follow
 the client's prompts for each enrollment sample. The reader shows green for
 one second when enrollment or fingerprint verification succeeds, or red for
 one second on failure. Green confirms the biometric step, not the website's

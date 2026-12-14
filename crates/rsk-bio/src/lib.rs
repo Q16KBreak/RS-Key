@@ -73,6 +73,10 @@ pub trait Sensor {
 pub trait ManagedSensor: Sensor {
     fn remove(&mut self, slot: u16) -> Result<(), Self::Error>;
     fn clear(&mut self) -> Result<(), Self::Error>;
+    /// Optional presence-only input. A failed wait must not try another source.
+    fn wait_touch(&mut self) -> Option<Result<(), Self::Error>> {
+        None
+    }
     /// Queue the final biometric outcome, not a raw match or intermediate sample.
     fn feedback(&mut self, _success: bool) {}
     /// Finish cancelled work and release power only between sessions.

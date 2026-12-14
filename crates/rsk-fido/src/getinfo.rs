@@ -54,8 +54,7 @@ impl Verification {
     ) -> Result<Self, CtapError> {
         let pad = ctx.presence.uv_available();
         #[cfg(any(test, feature = "biometrics"))]
-        if ctx.state.has_reader() {
-            let enrolled = rsk_bio::configured(ctx.fs).map_err(crate::fingerprint::store_error)?;
+        if let Some(enrolled) = ctx.reader_enrolled()? {
             return Ok(Self {
                 pad,
                 enrolled: Some(enrolled),
