@@ -112,6 +112,8 @@ REFUSED=(
 #: Every shell runner under scripts/ and formal/.
 CLAIM_RUNNERS=(
   "scripts/check.sh|gate|"
+  "scripts/check-fingerprint.sh|gate|reader checks sourced by check.sh after the stock 2 MB build"
+  "scripts/kani-fingerprint.sh|proofs|reader proof tiers and floors sourced by kani.sh"
   "scripts/build.sh|gate|builds and partitions the combined S/NS image used by the gate's firmware rows"
   "scripts/check-assurance.sh|assurance|"
   "scripts/gate-lib.sh|gate|"
@@ -415,7 +417,8 @@ bad() { echo "FAIL $1"; FAILS=$((FAILS + 1)); }
 #: `run`/`run_tests` rows of both runners, line continuations folded, as they
 #: run them.
 check_rows() {
-  sed -e ':a' -e '/\\$/{N;s/\\\n[[:space:]]*/ /;ba' -e '}' scripts/check.sh scripts/check-assurance.sh \
+  sed -e '/^\. scripts\/check-fingerprint\.sh$/r scripts/check-fingerprint.sh' scripts/check.sh scripts/check-assurance.sh \
+    | sed -e ':a' -e '/\\$/{N;s/\\\n[[:space:]]*/ /;ba' -e '}' \
     | sed -nE 's/^[[:space:]]*(run|run_tests)[[:space:]]+"([^"]+)"[[:space:]]*(.*)$/\2\t\3/p'
 }
 

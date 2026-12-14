@@ -30,6 +30,8 @@ for `today's 89` is not a fresher digit.
 import pathlib
 import re
 
+from fingerprint_overlay import runner_text
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 PAGE = pathlib.Path("assurance/reports/testing-evidence.md")
 RUNNER = pathlib.Path("scripts/kani.sh")
@@ -99,7 +101,7 @@ def page():
 
 
 def runner():
-    return (ROOT / RUNNER).read_text()
+    return runner_text(ROOT / RUNNER)
 
 
 def test_the_shipped_page_matches_the_shipped_runner():

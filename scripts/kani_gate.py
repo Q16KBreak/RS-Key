@@ -89,6 +89,7 @@ import sys
 import tomllib
 
 import gate_lines
+from fingerprint_overlay import runner_text
 import roster_gate
 import toolchain_gate
 
@@ -555,7 +556,7 @@ def ratchets(root, table, harnesses, covers):
     `FLOOR_all` came to sit at 64 against 65 — and one over the tree asks for more
     than any run can report, which fails the row after it has done the work.
     """
-    kept = {(k, t): int(v) for k, t, v in RATCHET.findall((root / RUNNER).read_text())}
+    kept = {(k, t): int(v) for k, t, v in RATCHET.findall(runner_text(root / RUNNER))}
     rows, printed = {}, collections.Counter()
     for found in DOC_ROW.finditer((root / DOCS).read_text()):
         printed[found[1]] += 1

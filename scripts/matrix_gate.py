@@ -69,6 +69,7 @@ import tomllib
 import assurance_gate
 import claims_gate
 import gate_lines
+from fingerprint_overlay import runner_text
 import platform_gate
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -526,7 +527,7 @@ def check_sh_rows(root):
     row is not a row, and it is not evidence either.
     """
     out = {}
-    for _indent, body in gate_lines.logical_lines((root / CHECK).read_text()):
+    for _indent, body in gate_lines.logical_lines(runner_text(root / CHECK)):
         found = ROW.match(gate_lines.split_at_comment(body)[0].strip())
         if not found:
             continue
