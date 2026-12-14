@@ -3,6 +3,9 @@
 
 # FPM583F build history
 
+- **FPM583F inventory.** Cross-check slot occupancy against the module's
+  counts before and after each scan. The driver remains outside the default
+  image. **bcdDevice → 0x0BFE.**
 - **FPM583F UART codec and operations.** Add a host-tested codec for template
   queries, enrollment and matching. Each capture checks for finger release
   and supports cancellation and a deadline. No sensor is enabled in firmware
