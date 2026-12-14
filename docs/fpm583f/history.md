@@ -3,6 +3,9 @@
 
 # FPM583F build history
 
+- **FPM583F switched power.** Keep shutdown off the match path. Wait for
+  finger release, ordinary sleep and low TOUCHOUT before power-off. The
+  board adapter is not enabled yet. **bcdDevice → 0x0C00.**
 - **FPM583F transfers.** Drive one UART request at a time, bound transmit
   and receive waits, and drain cancelled operations before reuse. No sensor
   is enabled in firmware yet. **bcdDevice → 0x0BFF.**

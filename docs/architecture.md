@@ -212,7 +212,7 @@ workspace manifests.
 | `rsk-device` | Applet composition, dispatch and capability gates, transport sessions, presence arbitration and reboot requests |
 | `rsk-sdk` | APDU and BER-TLV codecs, applet dispatch, status words, RNG and presence traits |
 | `rsk-usb` | CTAPHID and CCID transport state, USB identity and the shared worker ABI |
-| `rsk-fpm583f` | FPM583F UART framing, serial transfers, cancellation, slot inventory, enrollment and matching; not linked into the default firmware. Module replies are not proof of user verification. |
+| `rsk-fpm583f` | FPM583F UART, cancellation, switched power, slot inventory, enrollment and matching; not linked into the default firmware. Module replies are not proof of user verification. |
 | `rsk-fido` | CTAP2 and U2F, credential and PIN/UV policy, extensions, attestation and seed management |
 | `rsk-openpgp` | OpenPGP card data, PIN state, key lifecycle, crypto and attestation |
 | `rsk-piv` | PIV slot policies, PIN and management authentication, key and certificate lifecycle and private operations |

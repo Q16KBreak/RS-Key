@@ -8,6 +8,9 @@ use crate::exchange::Exchange;
 use crate::operation::{Failure, Observation, Operation, QUERY_INTERVAL_MS};
 use crate::{Error, Reply, Request};
 
+#[path = "power.rs"]
+pub mod power;
+
 const DRAIN_MS: u64 = 5_000;
 const INTERRUPTED: u32 = 0x15;
 
@@ -149,11 +152,20 @@ impl<U: Uart> Driver<U> {
 
     /// At most one write and one reply per poll, including during cleanup.
     pub fn poll(&mut self, now_ms: u64) -> Result<Option<Observation>, Failure> {
+        self.check_time(now_ms)?;
+        self.step(now_ms)
+    }
+
+    fn check_time(&mut self, now_ms: u64) -> Result<(), Failure> {
         if now_ms < self.last_ms {
             self.state = State::Fault;
             return Err(Failure::Timeout);
         }
         self.last_ms = now_ms;
+        Ok(())
+    }
+
+    fn step(&mut self, now_ms: u64) -> Result<Option<Observation>, Failure> {
         // Any early exit with an ambiguous wire boundary stays closed.
         match core::mem::replace(&mut self.state, State::Fault) {
             State::Idle => self.state = State::Idle,
