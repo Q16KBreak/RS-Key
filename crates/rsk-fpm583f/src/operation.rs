@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 RS-Key contributors
 
-//! One match, enrollment sample or inventory. The UART owner serializes exchanges
+//! One match, enrollment sample, erase or inventory. The UART owner serializes exchanges
 //! and must drain a cancelled or timed-out transaction before starting another.
 
 use crate::{ENROLL_SAMPLES, Error, Reply, Request, SLOT_COUNT, Slot};
@@ -33,6 +33,7 @@ pub enum Observation {
     NoMatch,
     Sample { remaining: u8 },
     Saved(Slot),
+    Erased,
     Inventory(Inventory),
 }
 
@@ -53,6 +54,9 @@ pub enum Failure {
 enum Goal {
     Match,
     Capture { slot: Slot, sample: u8 },
+    Check(Slot),
+    Erasing(Slot),
+    Clear,
     Count,
     Scan { before: u16, slots: Inventory },
 }
@@ -81,6 +85,15 @@ impl Operation {
         Self::new(Goal::Count, now_ms, deadline_ms)
     }
 
+    /// A retried removal may already have reached the module before a reset.
+    pub fn remove(slot: Slot, now_ms: u64, deadline_ms: u64) -> Self {
+        Self::new(Goal::Check(slot), now_ms, deadline_ms)
+    }
+
+    pub fn clear(now_ms: u64, deadline_ms: u64) -> Self {
+        Self::new(Goal::Clear, now_ms, deadline_ms)
+    }
+
     /// The service selects an unused slot and numbers successive samples from 1.
     pub fn capture(slot: Slot, sample: u8, now_ms: u64, deadline_ms: u64) -> Result<Self, Error> {
         if !(1..=ENROLL_SAMPLES).contains(&sample) {
@@ -97,10 +110,11 @@ impl Operation {
         Self {
             goal,
             phase: Phase::Ready {
-                request: if matches!(goal, Goal::Count) {
-                    Request::Count
-                } else {
-                    Request::Finger
+                request: match goal {
+                    Goal::Count | Goal::Scan { .. } => Request::Count,
+                    Goal::Match | Goal::Capture { .. } => Request::Finger,
+                    Goal::Check(slot) | Goal::Erasing(slot) => Request::Occupied(slot),
+                    Goal::Clear => Request::Clear,
                 },
                 due_ms: now_ms,
             },
@@ -114,21 +128,15 @@ impl Operation {
     }
 
     pub(crate) fn fresh(&self) -> bool {
+        let Phase::Ready { request, .. } = self.phase else {
+            return false;
+        };
         matches!(
-            (self.goal, self.phase),
-            (
-                Goal::Count,
-                Phase::Ready {
-                    request: Request::Count,
-                    ..
-                }
-            ) | (
-                Goal::Capture { .. } | Goal::Match,
-                Phase::Ready {
-                    request: Request::Finger,
-                    ..
-                }
-            )
+            (self.goal, request),
+            (Goal::Count, Request::Count)
+                | (Goal::Capture { .. } | Goal::Match, Request::Finger)
+                | (Goal::Check(_), Request::Occupied(_))
+                | (Goal::Clear, Request::Clear)
         )
     }
 
@@ -189,6 +197,7 @@ impl Operation {
                 Request::Finger
                 | Request::MatchResult
                 | Request::CaptureResult
+                | Request::DeleteResult
                 | Request::SaveResult(_),
                 Reply::Busy,
             ) => {
@@ -201,7 +210,7 @@ impl Operation {
             (Request::Finger, Reply::Finger(false)) => match self.goal {
                 Goal::Match => Request::Match,
                 Goal::Capture { sample, .. } => Request::Capture(sample),
-                Goal::Scan { .. } | Goal::Count => return Err(Failure::Unexpected),
+                _ => return Err(Failure::Unexpected),
             },
             (Request::Match, Reply::Ack) => Request::MatchResult,
             (Request::MatchResult, Reply::NoMatch) => return Ok(Some(Observation::NoMatch)),
@@ -228,7 +237,14 @@ impl Operation {
             (Request::SaveResult(_), Reply::Saved(slot)) => {
                 return Ok(Some(Observation::Saved(slot)));
             }
+            (Request::Delete(_) | Request::Clear, Reply::Ack) => Request::DeleteResult,
+            (Request::DeleteResult, Reply::Ack) => match self.goal {
+                Goal::Erasing(slot) => Request::Occupied(slot),
+                Goal::Clear => Request::Count,
+                _ => return Err(Failure::Unexpected),
+            },
             (Request::Count, Reply::Count(count)) => match self.goal {
+                Goal::Clear => return Self::confirm_empty(count != 0),
                 Goal::Count => {
                     self.goal = Goal::Scan {
                         before: count,
@@ -245,17 +261,16 @@ impl Operation {
                 _ => return Err(Failure::Unexpected),
             },
             (Request::Occupied(slot), Reply::Occupied(present)) => {
-                let Goal::Scan { slots, .. } = &mut self.goal else {
-                    return Err(Failure::Unexpected);
-                };
-                if present {
-                    slots.0 |= 1 << slot.id();
-                }
-                let next = slot.id() + 1;
-                if next == SLOT_COUNT {
-                    Request::Count
+                if let Goal::Check(target) = self.goal {
+                    if !present {
+                        return Ok(Some(Observation::Erased));
+                    }
+                    self.goal = Goal::Erasing(target);
+                    Request::Delete(target)
+                } else if let Goal::Erasing(_) = self.goal {
+                    return Self::confirm_empty(present);
                 } else {
-                    Request::Occupied(Slot(next))
+                    self.record_slot(slot, present)?
                 }
             }
             _ => return Err(Failure::Unexpected),
@@ -265,6 +280,29 @@ impl Operation {
             due_ms: now_ms,
         };
         Ok(None)
+    }
+
+    fn confirm_empty(occupied: bool) -> Result<Option<Observation>, Failure> {
+        if occupied {
+            Err(Failure::InconsistentInventory)
+        } else {
+            Ok(Some(Observation::Erased))
+        }
+    }
+
+    fn record_slot(&mut self, slot: Slot, present: bool) -> Result<Request, Failure> {
+        let Goal::Scan { slots, .. } = &mut self.goal else {
+            return Err(Failure::Unexpected);
+        };
+        if present {
+            slots.0 |= 1 << slot.id();
+        }
+        let next = slot.id() + 1;
+        Ok(if next == SLOT_COUNT {
+            Request::Count
+        } else {
+            Request::Occupied(Slot(next))
+        })
     }
 }
 

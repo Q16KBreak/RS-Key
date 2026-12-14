@@ -24,8 +24,8 @@ const LINK: usize = HEADER.len() + 3;
 const PASSWORD: [u8; 4] = [0; 4];
 const REQUEST: usize = PASSWORD.len() + 2 + 1;
 const RESPONSE: usize = REQUEST + 4;
-/// The largest request carries a two-byte slot; the largest reply is a match.
-pub const MAX_REQUEST: usize = LINK + REQUEST + 2;
+/// Erase carries a mode and two-byte slot; the largest reply is a match.
+pub const MAX_REQUEST: usize = LINK + REQUEST + 3;
 pub const MAX_REPLY: usize = LINK + RESPONSE + 6;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,6 +55,9 @@ pub enum Request {
     Cancel,
     Match,
     MatchResult,
+    Delete(Slot),
+    Clear,
+    DeleteResult,
     Occupied(Slot),
     Count,
     Sleep,
@@ -99,6 +102,8 @@ impl Request {
             Self::Cancel => [1, 0x15],
             Self::Match => [1, 0x21],
             Self::MatchResult => [1, 0x22],
+            Self::Delete(_) | Self::Clear => [1, 0x31],
+            Self::DeleteResult => [1, 0x32],
             Self::Occupied(_) => [1, 0x33],
             Self::Finger => [1, 0x35],
             Self::Count => [2, 3],
@@ -111,7 +116,12 @@ impl Request {
             Self::Capture(n @ 1..=ENROLL_SAMPLES) => &[n],
             Self::Capture(_) => return Err(Error::Parameter),
             Self::Save(slot) | Self::Occupied(slot) => &slot.id().to_be_bytes(),
-            Self::Sleep => &[0], // ordinary sleep, retain touch wake
+            Self::Delete(slot) => {
+                let [hi, lo] = slot.id().to_be_bytes();
+                &[0, hi, lo]
+            }
+            Self::Clear => &[1, 0, 1], // CL_FLAG=1, ID ignored (manual §5.12)
+            Self::Sleep => &[0],       // ordinary sleep, retain touch wake
             _ => &[],
         };
         let len = REQUEST + params.len();

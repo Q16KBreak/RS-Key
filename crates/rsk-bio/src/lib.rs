@@ -23,7 +23,7 @@ pub use directory::{MAX_RETRIES, Templates, configured, rename, restore_after_pi
 pub use records::{NAME_MAX, StoreError};
 
 #[cfg(any(test, feature = "fpm583f"))]
-mod fpm583f;
+pub mod fpm583f;
 
 pub const MAX_TEMPLATES: u16 = 16;
 pub const SESSION_MS: u64 = 30_000;
@@ -73,6 +73,10 @@ pub trait Sensor {
 pub trait ManagedSensor: Sensor {
     fn remove(&mut self, slot: u16) -> Result<(), Self::Error>;
     fn clear(&mut self) -> Result<(), Self::Error>;
+    /// Finish cancelled work and release power only between sessions.
+    fn maintain(&mut self, _now_ms: u64) -> Result<(), Self::Error> {
+        Ok(())
+    }
 }
 
 // A worker can lend the service its board-specific sensor without making

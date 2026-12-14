@@ -63,8 +63,8 @@ impl Drain {
     fn pending(request: Request) -> Option<Self> {
         match request {
             Request::MatchResult | Request::CaptureResult => Some(Self::Cancel(request)),
-            // A save already accepted by the module cannot be undone by Cancel.
-            Request::SaveResult(_) => Some(Self::Discard(request)),
+            // A save or erase accepted by the module cannot be undone by Cancel.
+            Request::SaveResult(_) | Request::DeleteResult => Some(Self::Discard(request)),
             _ => None,
         }
     }
@@ -78,9 +78,16 @@ impl Drain {
             (Self::Finish, Request::Save(slot), Reply::Ack) => {
                 Ok(Self::pending(Request::SaveResult(slot)))
             }
+            (Self::Finish, Request::Delete(_) | Request::Clear, Reply::Ack) => {
+                Ok(Self::pending(Request::DeleteResult))
+            }
             (
                 Self::Finish,
-                Request::Match | Request::Capture(_) | Request::Save(_),
+                Request::Match
+                | Request::Capture(_)
+                | Request::Save(_)
+                | Request::Delete(_)
+                | Request::Clear,
                 Reply::Busy,
             ) => Err(Failure::Unexpected),
             (Self::Finish, _, Reply::Busy) => Ok(Self::pending(request)),

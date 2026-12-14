@@ -6,7 +6,7 @@ use crate::{Channel, Event, Service};
 use core::num::NonZeroU32;
 use rsk_fpm583f::uart::{IoError, Uart};
 use rsk_fs::{Fs, storage::ram::RamStorage};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -17,6 +17,7 @@ struct Port {
     held: bool,
     samples: u8,
     commands: Rc<RefCell<Vec<u16>>>,
+    cycles: Rc<Cell<u32>>,
 }
 
 fn checksum(bytes: &[u8]) -> u8 {
@@ -52,6 +53,11 @@ impl Uart for Port {
                 &[]
             }
             (1, 0x22, []) => &[0, 1, 0, 42, 0, 0],
+            (1, 0x31, [0, 0, 0] | [1, 0, 1]) => {
+                self.saved = false;
+                &[]
+            }
+            (1, 0x32, []) | (2, 0x0c, [0]) => &[],
             _ => return Err(IoError::Framing),
         };
         let mut app = vec![0, 0, 0, 0, *a, *b, 0, 0, 0, 0];
@@ -81,6 +87,7 @@ impl Uart for Port {
 
 impl SwitchedUart for Port {
     fn power_on(&mut self) -> Result<(), IoError> {
+        self.cycles.set(self.cycles.get() + 1);
         Ok(())
     }
     fn enable_uart(&mut self) -> Result<(), IoError> {
@@ -93,14 +100,31 @@ impl SwitchedUart for Port {
 
 const HID: Channel = Channel::Hid(NonZeroU32::MIN);
 
+#[derive(Default)]
+struct Clock(Cell<u64>);
+
+impl Runtime for &Clock {
+    type Error = Failure;
+    fn now_ms(&self) -> u64 {
+        self.0.get()
+    }
+    fn wait(&self) -> Result<(), Failure> {
+        self.0.set(self.0.get() + 1);
+        Ok(())
+    }
+    fn fault(error: Failure) -> Failure {
+        error
+    }
+}
+
 fn run(
-    service: &mut Service<Module<Port>>,
+    service: &mut Service<&mut Backend<Port, &Clock>>,
     fs: &mut Fs<RamStorage>,
-    now: &mut u64,
+    now: &Cell<u64>,
 ) -> Result<Event, crate::Error<Failure>> {
     loop {
-        *now += 1;
-        if let Some(result) = service.poll(fs, HID, *now)? {
+        now.set(now.get() + 1);
+        if let Some(result) = service.poll(fs, HID, now.get())? {
             return Ok(result);
         }
     }
@@ -108,13 +132,12 @@ fn run(
 
 #[test]
 fn cancelling_an_unsent_inventory_releases_the_module() -> Result<(), Failure> {
-    let mut module = Module::new(Port::default());
-    module.wake(0)?;
-    module.poll(200)?;
-    Sensor::start(&mut module, Command::Inventory, 200, 5000)?;
-    assert!(!module.ready());
-    Sensor::cancel(&mut module, 201);
-    assert!(module.ready());
+    let clock = Clock::default();
+    let mut backend = Backend::new(Port::default(), &clock);
+    backend.start(Command::Inventory, 0, 5000)?;
+    assert!(!backend.module.ready());
+    backend.cancel(clock.0.get());
+    assert!(backend.module.ready());
     Ok(())
 }
 
@@ -122,21 +145,22 @@ fn cancelling_an_unsent_inventory_releases_the_module() -> Result<(), Failure> {
 fn enroll_and_match_twice_through_the_uart_adapter() -> Result<(), crate::Error<Failure>> {
     let port = Port::default();
     let commands = Rc::clone(&port.commands);
-    let mut module = Module::new(port);
-    module.wake(0).map_err(crate::Error::Sensor)?;
-    let mut now = 200;
-    module.poll(now).map_err(crate::Error::Sensor)?;
-    let mut service = Service::new(module);
+    let cycles = Rc::clone(&port.cycles);
+    let clock = Clock::default();
+    let now = &clock.0;
+    let mut module = Backend::new(port, &clock);
+    let mut service = Service::new(&mut module);
     let mut fs = Fs::new(RamStorage::new());
-    let pending = service.begin_enrollment(&mut fs, HID, [7; 12], now, 5000)?;
+    let pending = service.begin_enrollment(&mut fs, HID, [7; 12], now.get(), 5000)?;
+    let id = *pending.id();
     assert_eq!(
-        run(&mut service, &mut fs, &mut now)?,
+        run(&mut service, &mut fs, now)?,
         Event::Sample {
             remaining: ENROLL_SAMPLES - 1
         }
     );
-    service.next_sample(HID, pending.reservation(), now, 5000)?;
-    let Event::Stored(receipt) = run(&mut service, &mut fs, &mut now)? else {
+    service.next_sample(HID, pending.reservation(), now.get(), 5000)?;
+    let Event::Stored(receipt) = run(&mut service, &mut fs, now)? else {
         return Err(crate::Error::Unexpected);
     };
     assert_eq!(crate::configured(&mut fs), Ok(false));
@@ -147,9 +171,9 @@ fn enroll_and_match_twice_through_the_uart_adapter() -> Result<(), crate::Error<
     assert_eq!(crate::configured(&mut fs), Ok(true));
     for _ in 0..2 {
         commands.borrow_mut().clear();
-        service.verify(HID, now, 5000)?;
+        service.verify(HID, now.get(), 5000)?;
         assert_eq!(
-            run(&mut service, &mut fs, &mut now)?,
+            run(&mut service, &mut fs, now)?,
             Event::Matched(crate::Reservation {
                 slot: 0,
                 generation: NonZeroU32::MIN
@@ -167,5 +191,35 @@ fn enroll_and_match_twice_through_the_uart_adapter() -> Result<(), crate::Error<
         );
         assert_eq!(crate::retries(&mut fs), Ok(Some(crate::MAX_RETRIES)));
     }
+    assert_eq!(cycles.get(), 1);
+    service.remove(&mut fs, &id)?;
+    assert!(
+        commands
+            .borrow()
+            .ends_with(&[0x0133, 0x0131, 0x0132, 0x0133])
+    );
+    assert_eq!(crate::configured(&mut fs), Ok(false));
+    service.reset(&mut fs)?;
+    assert!(commands.borrow().ends_with(&[0x0131, 0x0132, 0x0203]));
+    Ok(())
+}
+
+#[test]
+fn idle_release_rearms_after_the_warm_hold_and_next_reset_wakes_again() -> Result<(), Failure> {
+    let port = Port::default();
+    let cycles = Rc::clone(&port.cycles);
+    let clock = Clock::default();
+    let mut backend = Backend::new(port, &clock);
+    backend.clear()?;
+    let until = clock.0.get() + WARM_MS;
+    backend.maintain(until - 1)?;
+    assert!(backend.module.ready());
+    for now in until..=until + 5 {
+        backend.maintain(now)?;
+    }
+    assert_eq!(backend.module.phase(), Phase::Off);
+    clock.0.set(until + 6);
+    backend.clear()?;
+    assert_eq!(cycles.get(), 2);
     Ok(())
 }

@@ -316,6 +316,32 @@ fn partial_capture_drains_but_unsent_save_is_never_started() -> Result<(), Failu
 }
 
 #[test]
+fn cancelled_clear_finishes_the_wire_without_reissuing_or_claiming_success() -> Result<(), Failure>
+{
+    let mut driver = Driver::new(Port::default());
+    driver.start(Operation::clear(0, 1000))?;
+    driver.poll(1)?;
+    sent(&mut driver, Request::Clear)?;
+    driver.cancel(2);
+    driver
+        .uart
+        .incoming
+        .extend(response(Request::Clear, 0, &[]));
+    assert_eq!(driver.poll(3)?, None);
+    assert!(!driver.ready());
+    assert_eq!(
+        exchange(&mut driver, 210, Request::DeleteResult, 4, &[])?,
+        None
+    );
+    assert_eq!(
+        exchange(&mut driver, 411, Request::DeleteResult, 0, &[])?,
+        None
+    );
+    assert!(driver.ready());
+    Ok(())
+}
+
+#[test]
 fn accepted_save_is_polled_to_completion_without_releasing_a_binding() -> Result<(), Failure> {
     let mut driver = Driver::new(Port::default());
     driver.start(Operation::capture(Slot(3), 1, 0, 1000).map_err(Failure::Protocol)?)?;

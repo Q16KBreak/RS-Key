@@ -20,6 +20,49 @@ fn deliver(
 }
 
 #[test]
+fn removal_confirms_the_same_slot_and_retries_only_the_result() -> Result<(), Failure> {
+    let slot = Slot(99);
+    let check = Request::Occupied(slot);
+    let mut op = Operation::remove(slot, 0, 500);
+    assert_eq!(
+        deliver(&mut op, 0, check, 0, &[0, 0, 99])?,
+        Some(Observation::Erased)
+    );
+    for occupied in [0, 1] {
+        let mut op = Operation::remove(slot, 0, 500);
+        deliver(&mut op, 0, check, 0, &[1, 0, 99])?;
+        deliver(&mut op, 1, Request::Delete(slot), 0, &[])?;
+        deliver(&mut op, 2, Request::DeleteResult, 4, &[])?;
+        assert_eq!(op.next_request(201)?, None);
+        deliver(&mut op, 202, Request::DeleteResult, 0, &[])?;
+        assert!(!op.fresh());
+        let result = deliver(&mut op, 203, check, 0, &[occupied, 0, 99]);
+        if occupied == 0 {
+            assert_eq!(result?, Some(Observation::Erased));
+        } else {
+            assert_eq!(result, Err(Failure::InconsistentInventory));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn reset_needs_a_completed_clear_and_a_zero_count() -> Result<(), Failure> {
+    for count in [0, 1] {
+        let mut op = Operation::clear(0, 500);
+        deliver(&mut op, 0, Request::Clear, 0, &[])?;
+        deliver(&mut op, 1, Request::DeleteResult, 0, &[])?;
+        let result = deliver(&mut op, 2, Request::Count, 0, &[0, count]);
+        if count == 0 {
+            assert_eq!(result?, Some(Observation::Erased));
+        } else {
+            assert_eq!(result, Err(Failure::InconsistentInventory));
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn two_matches_require_two_releases_and_consume_each_reply_once() -> Result<(), Failure> {
     for start in [0, 1000] {
         let mut op = Operation::verify(start, start + 900);
