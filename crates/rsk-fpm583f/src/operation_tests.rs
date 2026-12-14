@@ -177,3 +177,58 @@ fn do_not_retry_start_commands_or_use_data_from_a_failed_query() -> Result<(), F
     );
     Ok(())
 }
+
+fn scan(before: u16, occupied: &[u16], after: u16) -> Result<Inventory, Failure> {
+    let mut op = Operation::inventory(0, 1500);
+    assert_eq!(
+        deliver(&mut op, 0, Request::Count, 0, &before.to_be_bytes())?,
+        None
+    );
+    for id in 0..SLOT_COUNT {
+        let [hi, lo] = id.to_be_bytes();
+        let request = Request::Occupied(Slot(id));
+        let data = [u8::from(occupied.contains(&id)), hi, lo];
+        assert_eq!(
+            deliver(&mut op, u64::from(id + 1) * 8, request, 0, &data)?,
+            None
+        );
+    }
+    let result = deliver(&mut op, 808, Request::Count, 0, &after.to_be_bytes());
+    assert_eq!(op.next_request(809), Err(Failure::Closed));
+    match result? {
+        Some(Observation::Inventory(slots)) => Ok(slots),
+        _ => Err(Failure::Unexpected),
+    }
+}
+
+#[test]
+fn inventory_reads_every_physical_slot_without_extra_delays() -> Result<(), Failure> {
+    let occupied = [0, 1, 63, 64, 99];
+    let slots = scan(5, &occupied, 5)?;
+    for id in 0..SLOT_COUNT {
+        assert_eq!(slots.contains(Slot(id)), occupied.contains(&id));
+    }
+    assert_eq!(slots.first_free(), Some(Slot(2)));
+    assert_eq!(scan(0, &[], 0)?.first_free(), Some(Slot(0)));
+    let all: Vec<_> = (0..SLOT_COUNT).collect();
+    assert_eq!(scan(SLOT_COUNT, &all, SLOT_COUNT)?.first_free(), None);
+    Ok(())
+}
+
+#[test]
+fn inconsistent_or_partial_inventory_is_never_published() -> Result<(), Failure> {
+    for (before, after) in [(1, 2), (2, 1), (0, 0), (2, 2)] {
+        assert_eq!(
+            scan(before, &[99], after),
+            Err(Failure::InconsistentInventory)
+        );
+    }
+    let mut op = Operation::inventory(0, 200);
+    deliver(&mut op, 0, Request::Count, 0, &[0, 1])?;
+    assert_eq!(
+        deliver(&mut op, 1, Request::Occupied(Slot(0)), 0, &[1, 0, 1]),
+        Err(Failure::Protocol(Error::Slot))
+    );
+    assert_eq!(op.next_request(2), Err(Failure::Closed));
+    Ok(())
+}

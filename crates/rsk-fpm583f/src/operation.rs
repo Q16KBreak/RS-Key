@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright (C) 2026 RS-Key contributors
 
-//! One match or one enrollment sample. The UART owner serializes exchanges
+//! One match, enrollment sample or inventory. The UART owner serializes exchanges
 //! and must drain a cancelled or timed-out transaction before starting another.
 
-use crate::{ENROLL_SAMPLES, Error, Reply, Request, Slot};
+use crate::{ENROLL_SAMPLES, Error, Reply, Request, SLOT_COUNT, Slot};
 
 const QUERY_INTERVAL_MS: u64 = 200;
+
+/// Occupancy only; the UART protocol cannot identify a replacement in the same slot.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Inventory(u128);
+
+impl Inventory {
+    pub fn contains(self, slot: Slot) -> bool {
+        self.0 & (1 << slot.id()) != 0
+    }
+
+    pub fn first_free(self) -> Option<Slot> {
+        (0..SLOT_COUNT).map(Slot).find(|slot| !self.contains(*slot))
+    }
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Observation {
@@ -14,6 +28,7 @@ pub enum Observation {
     NoMatch,
     Sample { remaining: u8 },
     Saved(Slot),
+    Inventory(Inventory),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -22,6 +37,7 @@ pub enum Failure {
     Closed,
     Unexpected,
     Incomplete,
+    InconsistentInventory,
     Protocol(Error),
 }
 
@@ -29,6 +45,8 @@ pub enum Failure {
 enum Goal {
     Match,
     Capture { slot: Slot, sample: u8 },
+    Count,
+    Scan { before: u16, slots: Inventory },
 }
 
 #[derive(Clone, Copy)]
@@ -50,6 +68,11 @@ impl Operation {
         Self::new(Goal::Match, now_ms, deadline_ms)
     }
 
+    /// Until the bitmap command is validated, bracket every slot scan with counts.
+    pub fn inventory(now_ms: u64, deadline_ms: u64) -> Self {
+        Self::new(Goal::Count, now_ms, deadline_ms)
+    }
+
     /// The service selects an unused slot and numbers successive samples from 1.
     pub fn capture(slot: Slot, sample: u8, now_ms: u64, deadline_ms: u64) -> Result<Self, Error> {
         if !(1..=ENROLL_SAMPLES).contains(&sample) {
@@ -66,7 +89,11 @@ impl Operation {
         Self {
             goal,
             phase: Phase::Ready {
-                request: Request::Finger,
+                request: if matches!(goal, Goal::Count) {
+                    Request::Count
+                } else {
+                    Request::Finger
+                },
                 due_ms: now_ms,
             },
             last_ms: now_ms,
@@ -131,6 +158,7 @@ impl Operation {
             (Request::Finger, Reply::Finger(false)) => match self.goal {
                 Goal::Match => Request::Match,
                 Goal::Capture { sample, .. } => Request::Capture(sample),
+                Goal::Scan { .. } | Goal::Count => return Err(Failure::Unexpected),
             },
             (Request::Match, Reply::Ack) => Request::MatchResult,
             (Request::MatchResult, Reply::NoMatch) => return Ok(Some(Observation::NoMatch)),
@@ -156,6 +184,36 @@ impl Operation {
             (Request::Save(slot), Reply::Ack) => Request::SaveResult(slot),
             (Request::SaveResult(_), Reply::Saved(slot)) => {
                 return Ok(Some(Observation::Saved(slot)));
+            }
+            (Request::Count, Reply::Count(count)) => match self.goal {
+                Goal::Count => {
+                    self.goal = Goal::Scan {
+                        before: count,
+                        slots: Inventory(0),
+                    };
+                    Request::Occupied(Slot(0))
+                }
+                Goal::Scan { before, slots } => {
+                    if count != before || u32::from(count) != slots.0.count_ones() {
+                        return Err(Failure::InconsistentInventory);
+                    }
+                    return Ok(Some(Observation::Inventory(slots)));
+                }
+                _ => return Err(Failure::Unexpected),
+            },
+            (Request::Occupied(slot), Reply::Occupied(present)) => {
+                let Goal::Scan { slots, .. } = &mut self.goal else {
+                    return Err(Failure::Unexpected);
+                };
+                if present {
+                    slots.0 |= 1 << slot.id();
+                }
+                let next = slot.id() + 1;
+                if next == SLOT_COUNT {
+                    Request::Count
+                } else {
+                    Request::Occupied(Slot(next))
+                }
             }
             _ => return Err(Failure::Unexpected),
         };
