@@ -21,7 +21,7 @@ const RP_ID: &str = "example.com";
 const USER_ID: &[u8] = &[1, 2, 3, 4];
 
 /// A discoverable (rk=true) ES256 makeCredential request over `RP_ID`.
-fn mc_rk_request() -> Vec<u8> {
+pub(super) fn mc_rk_request() -> Vec<u8> {
     let mut buf = [0u8; 256];
     let n = {
         let mut e = Encoder::new(Cursor::new(&mut buf[..]));

@@ -530,7 +530,9 @@ can cancel that enrollment. No vendor sensor commands are exposed.
 
 With an enrolled finger, use `uv:true` or request an RP-bound `mc`/`ga` token
 through clientPIN `0x06`. One fresh match can supply presence for that ceremony;
-it does not replace the display's RP confirmation. The token cannot authorize
+it does not replace the display's RP confirmation. A silent `getAssertion`
+(`up:false`) may verify the token to filter credentials, but does not set UP,
+consume the touch or return `hmac-secret` output. The token cannot authorize
 enrollment or move between channels. When `largeBlobs` is advertised, a client
 may also request `lbw` alongside `mc` or `ga` (Windows requests `0x13`). After
 presence, only the requested `lbw` permission survives, not UP or UV. Each

@@ -3,6 +3,10 @@
 
 # FPM583F build history
 
+- **Fingerprint sign-in.** Keep silent credential selection (`up:false`)
+  from spending the fingerprint touch before the actual registration or
+  sign-in. This also covers clients reading a passkey's PRF output after
+  selection. **bcdDevice → 0x0C08.**
 - **Windows fingerprint registration.** Accept the combined passkey and
   large-blob permissions requested by Windows (`0x13`) instead of rejecting
   the request before the reader lights up. Keep subsequent blob writes bound

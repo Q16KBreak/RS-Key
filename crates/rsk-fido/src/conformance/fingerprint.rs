@@ -288,6 +288,55 @@ fn windows_uv_permissions_require_a_passkey_site_and_advertised_blob_support() {
     }
 }
 
+#[test]
+fn silent_selection_preserves_the_fingerprint_for_one_real_assertion() {
+    use crate::consts::{CTAP_GET_ASSERTION, CTAP_MAKE_CREDENTIAL, FLAG_UP, FLAG_UV};
+
+    let (mut a, clock) = device();
+    assert_ok(&a.send(CTAP_MAKE_CREDENTIAL, &super::getassertion::mc_rk_request()));
+    clock.now.set(a.clock + 1000);
+    let next = begin(&mut a);
+    clock.now.set(a.clock + 1000);
+    assert_ok(&a.send(CTAP_BIO_ENROLLMENT, &next));
+    clock.now.set(a.clock + 1000);
+    let rp = "example.com";
+    let req = uv_request(u64::from(PERM_GA), Some(rp));
+    assert_ok(&a.send(CTAP_CLIENT_PIN, &req));
+    let token = a.state.paut.token;
+    let assertion = |up: bool| {
+        let cdh = [u8::from(up); 32];
+        let mut e = minicbor::Encoder::new(minicbor::encode::write::Cursor::new([0; 128]));
+        e.map(5).unwrap();
+        e.u8(1).unwrap().str(rp).unwrap();
+        e.u8(2).unwrap().bytes(&cdh).unwrap();
+        e.u8(5)
+            .unwrap()
+            .map(1)
+            .unwrap()
+            .str("up")
+            .unwrap()
+            .bool(up)
+            .unwrap();
+        e.u8(6).unwrap().bytes(&pin_auth(&token, &cdh)).unwrap();
+        e.u8(7).unwrap().u8(2).unwrap();
+        let n = e.writer().position();
+        e.into_writer().into_inner()[..n].to_vec()
+    };
+    for up in [false, true] {
+        let result = a.send(CTAP_GET_ASSERTION, &assertion(up));
+        assert_ok(&result);
+        let flags = field_at(&result.body, 2).unwrap().bytes().unwrap()[32];
+        assert_ne!(flags & FLAG_UV, 0);
+        assert_eq!(flags & FLAG_UP != 0, up);
+        assert_eq!(a.state.user_present(), !up);
+        assert_eq!(a.state.user_verified(), !up);
+    }
+    assert_eq!(
+        a.send(CTAP_GET_ASSERTION, &assertion(true)).status,
+        CtapError::PinAuthInvalid.as_u8()
+    );
+}
+
 #[cfg(not(feature = "largeblob-ext"))]
 #[test]
 fn retained_blob_writes_still_need_the_issuing_channel_and_a_live_binding() {
