@@ -1,41 +1,6 @@
 # FIDO2 / WebAuthn / U2F
 
-The [optional reader](../build.md#fingerprint-reader) uses standard CTAP
-BioEnrollment. Set a client PIN first, then use a fingerprint manager to add
-a finger. Lift and press again for each sample. Keep the PIN: it authorizes
-template management and restores the biometric retry budget. A sign-in
-cannot authorize adding a finger. Each new sign-in needs a fresh touch.
-If the browser checks which passkey to use first, that check does not
-consume the touch needed for sign-in.
-
-Windows can request permission to write the key's shared large-blob array
-when registering or using a passkey. The reader accepts this combined request
-for a specific site, but a fingerprint cannot grant standalone write access.
-
-With `fingerprint-fpm583f` the board status LED stays off. When a client asks
-only for a touch, tap the **unlit reader** instead of BOOTSEL. Any finger
-works: this proves presence, not identity, and does not use a biometric
-retry. Lift between requests and wait for each new prompt. A finger already
-resting on the reader cannot confirm the next request. Reset and management
-still use the button; a configured display or dedicated button takes priority.
-
-For enrollment or fingerprint verification on readers with RGB control,
-lift your finger and wait for solid blue before pressing. Follow
-the client's prompts for each enrollment sample. The reader shows green for
-one second when enrollment or fingerprint verification succeeds, or red for
-one second on failure. Green confirms the biometric step, not the website's
-decision to sign you in.
-
-If the reader's first capture window closes before you touch it, press and
-hold the enrolled finger while the client is still waiting. You do not need
-to restart the request. A mismatched finger still ends the attempt.
-With `alwaysUv` enabled, only a configured on-device PIN pad keeps U2F
-available. A fingerprint does not replace that PIN prompt.
-
-FIDO reset erases passkeys and the fingerprint directory, including after
-an upgrade from an earlier reader build. Only a reader-enabled build can
-also erase the physical templates. Do not use reset to remove one finger:
-use your manager's remove action instead.
+See [FPM583F enrollment, touch and verification](../fpm583f/guide.md) for the optional fingerprint build.
 
 Build `0x0BEE` keeps a FIDO HID response while USB IN is temporarily blocked.
 After 500 ms without write progress, the transport also listens for a new

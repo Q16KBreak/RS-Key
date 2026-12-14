@@ -91,9 +91,7 @@ and exit status 77.
 nix develop -c ./scripts/emu-suites.sh
 ```
 
-That runner first uses `python-fido2` with an in-memory `--fingerprint`
-reader for enrollment, registration and two independently verified sign-ins.
-It then starts clean stores for separate sessions, runs applicable
+That runner starts clean stores for separate sessions, runs applicable
 numbered suites, runs upstream card tests, and compares selected public
 descriptors and capabilities against the checked-in YubiKey baseline.
 For single-test commands and emulator options, see the
@@ -260,27 +258,7 @@ checks. The USB reset suites use the real host stack when they require raw
 USB. A software reboot is a separate case from removing power, particularly
 for the CTAP Reset window and tests that require cold boot.
 
-### Interactive fingerprint test
-
-Use a dedicated reader-enabled key with a FIDO PIN already set and normal
-presence checks enabled. Select it by serial (or `RSK_TEST_PATH` if needed):
-
-```sh
-nix develop -c env RSK_TEST_SERIAL=YOUR_SERIAL python tests/fingerprint_board.py --enroll
-```
-
-Enter the PIN locally, then lift and press for each sample. The test leaves
-the new template and a discoverable `passkey.example.com` credential on the
-key. Omit `--enroll` to use an existing finger. The same local relying party
-as the emulator test verifies registration and two fresh assertions without
-PIN fallback. Times include the operator's touch, not just sensor latency.
-
-To test the low-power input without creating anything, replace `--enroll`
-with `--presence`. Leave the reader untouched for the cancellation check,
-then tap and lift once at each of three `UPNEEDED` prompts. Try an unenrolled
-finger. This uses `authenticatorSelection` and checks that UV retries stay
-unchanged. Repeat with a finger initially resting on the reader: release it
-before the first prompt and confirm that only a new touch succeeds.
+See [fingerprint tests on the emulator and a physical reader](fpm583f/guide.md#emulator-tests).
 
 ### TrustZone on hardware
 

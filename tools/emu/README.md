@@ -20,7 +20,6 @@ cargo run --manifest-path tools/emu/Cargo.toml --target "$HOST" -- --store ./my.
   --ccid-port <n>     APDU/card port, 0 disables (default 7800)
   --store <path>      the flash image to mount (default: a blank chip, memory only)
   --touch             ask for every user presence on the terminal
-  --fingerprint       simulate a reader with a fresh input line per touch
   --auto-touch-ms <n> report presence pending, then approve after n milliseconds
   --display           open the trusted display in a window (SDL2); presence
                       becomes an on-screen hold, as on a screen board
@@ -65,28 +64,7 @@ tools/emu/target/"$HOST"/debug/rsk-emu \
 The `fido-conformance` feature forwards to `rsk-fido/fido-conformance`, which
 uses the authenticator profile intended for the upstream FIDO corpus.
 
-## Enroll a finger and exercise passkeys
-
-`--fingerprint` attaches a simulated reader to the in-memory applet backend.
-Enter the same nonempty label at both sample prompts. Each identification
-needs another line after the prompt. A different label is a different finger.
-The sensor lives only for the process, so do not combine this with `--store`
-or `--image`. `--touch` and `--display` use different input paths. As with
-normal unattended runs, non-biometric presence is auto-confirmed.
-
-Inside `nix develop`, run the client from the repo root:
-
-```bash
-HOST="$(rustc -vV | sed -n 's/^host: //p')"
-cargo build --manifest-path tools/emu/Cargo.toml --target "$HOST"
-python tests/fingerprint_client.py tools/emu/target/"$HOST"/debug/rsk-emu
-```
-
-It starts a fresh emulator and supplies labels only after a prompt.
-`python-fido2` registers a discoverable passkey, verifies two sign-ins with
-distinct challenges, and checks that HID and CCID share retries but cannot
-use one another's consent. No attached USB device is opened. This measures
-protocol behavior, not sensor accuracy, UART timing or power management.
+See [fingerprint enrollment and passkey tests](../../docs/fpm583f/guide.md#emulator-tests) for the `--fingerprint` option.
 
 ## Running the on-device suites against it
 

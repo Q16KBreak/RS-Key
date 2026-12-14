@@ -19,6 +19,7 @@
 
 - [The `rsk` CLI](guides/cli.md)
 - [FIDO2 / WebAuthn / U2F](guides/fido2.md)
+- [FPM583F fingerprint reader](fpm583f/guide.md)
 - [SSH keys (`-sk`)](guides/ssh.md)
 - [Git: signing + auth](guides/git.md)
 - [OpenPGP card](guides/openpgp.md)

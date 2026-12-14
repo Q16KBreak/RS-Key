@@ -93,7 +93,7 @@ Several features are available as [Nix presets](#nix-build-hermetic-no-dev-shell
 | Feature | Effect |
 |---|---|
 | `advertise-pqc` | Advertises ML-DSA-87, -65 and -44 in FIDO getInfo. makeCredential can negotiate the algorithms with the flag off. |
-| `fingerprint-fpm583f` | Enables the experimental switched-power reader on GP0–GP3 in Secure firmware. Off by default. See [reader wiring](#fingerprint-reader). |
+| `fingerprint-fpm583f` | Enables the experimental switched-power reader on GP0–GP3 in Secure firmware. Off by default. See [reader wiring](fpm583f/guide.md#wiring-and-power). |
 | `strong-pin` | Raises the FIDO PIN minimum from four to six code points and rejects common patterns. Also applies to the FIDO PIN policy on the display. |
 | `pinplus` | Token2 PIN+ complexity in place of the `strong-pin` patterns, over the same six-code-point minimum. An all-digit PIN may not step by a constant (`123456`, `000000`), read the same backwards, or repeat a digit more than three times in a row. Any other PIN needs ten code points from at least two of upper case, lower case, digits and symbols. Takes precedence over `strong-pin` and the `fips-profile` PIN rule when combined. |
 | `fips-profile` | Applies the strong PIN policy, removes FIDO secp256k1, refuses seed export, and restricts PIV management keys and algorithms. See [FIPS-style profile](guides/fips.md) for scope. |
@@ -107,43 +107,6 @@ Several features are available as [Nix presets](#nix-build-hermetic-no-dev-shell
 | `fido-conformance` | Enables the conformance profile, including `strict-up`, and suppresses EdDSA advertisement. |
 | `ea-conformance-rpid` | Adds the conformance RP ID to the vendor-facilitated enterprise attestation list and enables `fido-conformance`. |
 | `bench`, `keygen-bench`, `core1-stats` | Test-only vendor commands for primitive timing, keygen timing, stack diagnostics or core1 counters. |
-
-### Fingerprint reader
-
-Only use this feature on hardware wired for it. With the option off, neither
-reader crate is in the firmware dependency tree. With it on, the Secure
-worker uses UART0 at 57600 baud, 8N1. GP0 (TX) goes to module RX, GP1 (RX)
-to module TX, GP2 reads TOUCHOUT, and GP3 drives an **active-low supply
-switch**, not the module's power input. The board and module need a common
-ground and compatible I/O levels. No LED, button or display pin can share
-GP0–GP3. A stored LED override pointing there falls back to the build pin.
-
-Keep the touch detector's separate supply powered when the main module rail
-is off. GP2 is an active-high input without internal pulls. Unless a display
-or a dedicated presence button is configured, the Secure worker arms GP2
-for ordinary FIDO presence. At startup and after a standby touch it probes
-the reader, checks for finger release, requests ordinary sleep and waits for
-low TOUCHOUT before isolating UART and switching off VCC. A pulse outside a
-prompt requires rearming but cannot authorize a later request.
-
-```sh
-nix develop -c env FLASH_SIZE=2M KVMAIN=896K bash scripts/build.sh --features fingerprint-fpm583f
-```
-
-This selects the original eight-byte-header protocol. It assumes a trusted
-physical link: checksums detect transmission errors, not a substituted module
-or a replayed reply. It does not set a security level, provision module keys
-or try an alternate wire protocol. Confirm the board wiring, existing storage
-layout and [automatic OTP sealing status](otp-fuses.md) before upgrading.
-
-A separate read-only bench test on one FPM583F (`XS-F2`, software `ML12-106`)
-also received valid EF01 replies to `ReadSysPara` (`0x0F`) and `ReadINFpage`
-(`0x16`). The information page ended after **128 bytes**, not the 512 bytes
-described in the FPM383C V1.2 security protocol. The value `3` at byte offset
-6 in the basic parameters is a match threshold, not evidence of AES Level 3.
-Support for authenticated matching on this revision is **unconfirmed**. Do
-not test it by changing the level or generating keys: the level can be
-irreversible and key generation can erase existing templates.
 
 ## Environment variables
 
