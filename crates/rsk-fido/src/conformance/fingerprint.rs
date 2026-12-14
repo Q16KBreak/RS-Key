@@ -19,6 +19,8 @@ struct Clock {
     saved: Cell<bool>,
     cancel_on_save: Cell<bool>,
     no_match: Cell<bool>,
+    waiting: Cell<bool>,
+    idle: Cell<bool>,
 }
 
 impl Interaction for Clock {
@@ -30,6 +32,9 @@ impl Interaction for Clock {
     }
     fn wait(&self) {
         self.now.set(self.now.get() + 1);
+    }
+    fn set_waiting(&self, waiting: bool) {
+        self.waiting.set(waiting);
     }
 }
 
@@ -45,6 +50,7 @@ impl Sensor for Port {
         Ok(())
     }
     fn poll(&mut self, _: u64) -> Result<Option<Reading>, CtapError> {
+        assert!(self.0.waiting.get());
         Ok(Some(match self.1.take().unwrap() {
             Command::Inventory => Reading::Inventory(u128::from(self.0.saved.get())),
             Command::Capture { sample: 1, .. } => Reading::Sample { remaining: 1 },
@@ -63,6 +69,10 @@ impl Sensor for Port {
 }
 
 impl ManagedSensor for Port {
+    fn maintain(&mut self, _: u64) -> Result<(), CtapError> {
+        self.0.idle.set(true);
+        Ok(())
+    }
     fn remove(&mut self, _: u16) -> Result<(), CtapError> {
         self.clear()
     }
@@ -157,6 +167,20 @@ fn cancel_during_save_never_publishes_a_physical_slot() {
         CtapError::KeepAliveCancel.as_u8()
     );
     assert!(clock.saved.get());
+    assert!(!clock.waiting.get());
+    assert_eq!(rsk_bio::configured(&mut a.fs), Ok(false));
+}
+
+#[test]
+fn between_samples_only_session_expiry_returns_the_module_to_idle() {
+    let (mut a, clock) = device();
+    let _ = begin(&mut a);
+    let reader = a.state.fingerprint.as_mut().unwrap();
+    reader.maintain().unwrap();
+    assert!(!clock.idle.get());
+    clock.now.set(clock.now.get() + rsk_bio::SESSION_MS);
+    reader.maintain().unwrap();
+    assert!(clock.idle.get());
     assert_eq!(rsk_bio::configured(&mut a.fs), Ok(false));
 }
 

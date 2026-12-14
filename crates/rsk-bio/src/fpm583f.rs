@@ -3,41 +3,141 @@
 
 //! Only this adapter knows the module's commands, sample count and slot type.
 
-use crate::{Command, Reading, Sensor};
+use crate::{Command, ManagedSensor, Reading, SESSION_MS, Sensor};
 use rsk_fpm583f::operation::{Failure, Observation, Operation};
-use rsk_fpm583f::uart::power::{Sensor as Module, SwitchedUart};
+use rsk_fpm583f::uart::power::{Phase, Sensor as Module, SwitchedUart};
 use rsk_fpm583f::{ENROLL_SAMPLES, Slot};
 
-impl<U: SwitchedUart> Sensor for Module<U> {
-    type Error = Failure;
+/// The board owns the monotonic clock, USB cancellation and applet error mapping.
+pub trait Runtime {
+    type Error;
+    fn now_ms(&self) -> u64;
+    fn wait(&self) -> Result<(), Self::Error>;
+    fn fault(error: Failure) -> Self::Error;
+}
+
+// User-visible completions never wait for release or initiate a power cycle.
+const WARM_MS: u64 = 5_000;
+
+pub struct Backend<U, R> {
+    module: Module<U>,
+    runtime: R,
+    warm_until: u64,
+}
+
+impl<U: SwitchedUart, R: Runtime> Backend<U, R> {
+    pub fn new(uart: U, runtime: R) -> Self {
+        Self {
+            module: Module::new(uart),
+            runtime,
+            warm_until: 0,
+        }
+    }
+
+    fn begin(&mut self, operation: Operation, deadline_ms: u64) -> Result<(), R::Error> {
+        while !self.module.ready() {
+            let now = self.runtime.now_ms();
+            if now >= deadline_ms {
+                return Err(R::fault(Failure::Timeout));
+            }
+            match self.module.wake(now) {
+                // A sleep exchange may already be on the wire: finish before rearming.
+                Ok(()) | Err(Failure::Busy) => (),
+                Err(e) => return Err(R::fault(e)),
+            }
+            if self.module.ready() {
+                break;
+            }
+            self.module.poll(now).map_err(R::fault)?;
+            self.runtime.wait()?;
+        }
+        self.module.start(operation).map_err(R::fault)
+    }
+
+    fn erase(&mut self, op: impl FnOnce(u64, u64) -> Operation) -> Result<(), R::Error> {
+        let now = self.runtime.now_ms();
+        let deadline = now.saturating_add(SESSION_MS);
+        self.begin(op(now, deadline), deadline)?;
+        loop {
+            let now = self.runtime.now_ms();
+            match self.module.poll(now).map_err(R::fault)? {
+                Some(Observation::Erased) => {
+                    self.warm_until = now.saturating_add(WARM_MS);
+                    return Ok(());
+                }
+                Some(_) => return Err(R::fault(Failure::Unexpected)),
+                None => {
+                    if let Err(error) = self.runtime.wait() {
+                        self.module.cancel(now);
+                        return Err(error);
+                    }
+                }
+            }
+        }
+    }
+}
+
+impl<U: SwitchedUart, R: Runtime> ManagedSensor for Backend<U, R> {
+    fn remove(&mut self, slot: u16) -> Result<(), R::Error> {
+        let slot = Slot::new(slot).map_err(|e| R::fault(Failure::Protocol(e)))?;
+        self.erase(|now, deadline| Operation::remove(slot, now, deadline))
+    }
+
+    fn clear(&mut self) -> Result<(), R::Error> {
+        self.erase(Operation::clear)
+    }
+
+    fn maintain(&mut self, now_ms: u64) -> Result<(), R::Error> {
+        if self.module.phase() == Phase::Off {
+            return Ok(());
+        }
+        if self.module.ready() {
+            if now_ms >= self.warm_until {
+                self.module.sleep(now_ms).map_err(R::fault)?;
+            }
+        } else {
+            self.module.poll(now_ms).map_err(R::fault)?;
+        }
+        Ok(())
+    }
+}
+
+impl<U: SwitchedUart, R: Runtime> Sensor for Backend<U, R> {
+    type Error = R::Error;
     fn samples(&self) -> u8 {
         ENROLL_SAMPLES
     }
 
-    fn start(&mut self, command: Command, now_ms: u64, deadline_ms: u64) -> Result<(), Failure> {
+    fn start(&mut self, command: Command, now_ms: u64, deadline_ms: u64) -> Result<(), R::Error> {
         let operation = match command {
             Command::Inventory => Operation::inventory(now_ms, deadline_ms),
             Command::Capture { slot, sample } => {
-                let slot = Slot::new(slot).map_err(Failure::Protocol)?;
-                Operation::capture(slot, sample, now_ms, deadline_ms).map_err(Failure::Protocol)?
+                let slot = Slot::new(slot).map_err(|e| R::fault(Failure::Protocol(e)))?;
+                Operation::capture(slot, sample, now_ms, deadline_ms)
+                    .map_err(|e| R::fault(Failure::Protocol(e)))?
             }
             Command::Identify => Operation::verify(now_ms, deadline_ms),
         };
-        Module::start(self, operation)
+        self.begin(operation, deadline_ms)
     }
 
-    fn poll(&mut self, now_ms: u64) -> Result<Option<Reading>, Failure> {
-        Ok(Module::poll(self, now_ms)?.map(|value| match value {
+    fn poll(&mut self, now_ms: u64) -> Result<Option<Reading>, R::Error> {
+        let Some(value) = self.module.poll(now_ms).map_err(R::fault)? else {
+            return Ok(None);
+        };
+        self.warm_until = now_ms.saturating_add(WARM_MS);
+        Ok(Some(match value {
             Observation::Inventory(slots) => Reading::Inventory(slots.mask()),
             Observation::Sample { remaining } => Reading::Sample { remaining },
             Observation::Saved(slot) => Reading::Saved(slot.id()),
             Observation::Matched { slot, .. } => Reading::Match(slot.id()),
             Observation::NoMatch => Reading::NoMatch,
+            Observation::Erased => return Err(R::fault(Failure::Unexpected)),
         }))
     }
 
     fn cancel(&mut self, now_ms: u64) {
-        Module::cancel(self, now_ms);
+        self.module.cancel(now_ms);
     }
 }
 

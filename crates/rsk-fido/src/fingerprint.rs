@@ -20,6 +20,7 @@ pub trait Interaction {
     fn now_ms(&self) -> u64;
     fn cancelled(&self) -> bool;
     fn wait(&self);
+    fn set_waiting(&self, _waiting: bool) {}
 }
 
 pub struct Reader {
@@ -55,6 +56,18 @@ impl Reader {
         self.service.reset(fs).map_err(sensor_error)
     }
 
+    /// The worker calls this between dispatches; an open enrollment holds power.
+    pub fn maintain(&mut self) -> Result<(), CtapError> {
+        let now = self.interaction.now_ms();
+        if self.service.expire(now).is_err() {
+            self.pending = None;
+        }
+        if let Some(sensor) = self.service.idle() {
+            sensor.maintain(now)?;
+        }
+        Ok(())
+    }
+
     fn check(&self, now_ms: &mut u64, deadline: u64) -> Result<(), CtapError> {
         let now = self.interaction.now_ms();
         if self.interaction.cancelled() {
@@ -74,25 +87,27 @@ impl Reader {
         now_ms: &mut u64,
         deadline: u64,
     ) -> Result<Event, CtapError> {
-        loop {
-            if let Err(error) = self.check(now_ms, deadline) {
-                let _ = self.service.cancel(owner, *now_ms);
-                return Err(error);
-            }
-            if let Some(event) = self
-                .service
-                .poll(fs, owner, *now_ms)
-                .map_err(sensor_error)?
-            {
-                // Flash and the final UART exchange can outlive the request.
-                if let Err(error) = self.check(now_ms, deadline) {
-                    let _ = self.service.cancel(owner, *now_ms);
-                    return Err(error);
+        self.interaction.set_waiting(true);
+        let result = (|| {
+            loop {
+                self.check(now_ms, deadline)?;
+                if let Some(event) = self
+                    .service
+                    .poll(fs, owner, *now_ms)
+                    .map_err(sensor_error)?
+                {
+                    // Flash and the final UART exchange can outlive the request.
+                    self.check(now_ms, deadline)?;
+                    return Ok(event);
                 }
-                return Ok(event);
+                self.interaction.wait();
             }
-            self.interaction.wait();
+        })();
+        self.interaction.set_waiting(false);
+        if result.is_err() {
+            let _ = self.service.cancel(owner, self.interaction.now_ms());
         }
+        result
     }
 }
 

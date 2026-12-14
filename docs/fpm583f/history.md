@@ -3,6 +3,10 @@
 
 # FPM583F build history
 
+- **FPM583F lifecycle.** Verify single-template deletion and reset on the
+  original UART protocol. Keep the reader warm between requests and defer
+  sleep until enrollment or cancellation finishes. Board wiring remains
+  disabled. **bcdDevice → 0x0C04.**
 - **Fingerprint UV.** With a reader attached, expose PIN-authorized CTAP
   enrollment and fresh, channel-bound fingerprint verification for passkeys.
   Not enabled in the board firmware. **bcdDevice → 0x0C03.**
