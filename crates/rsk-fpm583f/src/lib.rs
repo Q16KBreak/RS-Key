@@ -13,7 +13,9 @@
     clippy::cast_possible_truncation
 )]
 
+mod exchange;
 pub mod operation;
+pub mod uart;
 
 pub const SLOT_COUNT: u16 = 100;
 pub const ENROLL_SAMPLES: u8 = 6;

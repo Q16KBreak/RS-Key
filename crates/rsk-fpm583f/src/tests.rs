@@ -3,6 +3,24 @@
 
 use super::*;
 
+pub(crate) fn response(request: Request, status: u32, data: &[u8]) -> Vec<u8> {
+    let mut app = PASSWORD.to_vec();
+    app.extend_from_slice(&request.command());
+    app.extend_from_slice(&status.to_be_bytes());
+    app.extend_from_slice(data);
+    app.push(checksum(&app));
+    let mut frame = HEADER.to_vec();
+    #[expect(
+        clippy::expect_used,
+        reason = "a malformed test fixture must fail the test"
+    )]
+    let len = u16::try_from(app.len()).expect("short module reply");
+    frame.extend_from_slice(&len.to_be_bytes());
+    frame.push(checksum(&frame));
+    frame.extend(app);
+    frame
+}
+
 // Manual pp16, 22, 26. Deliberately independent of the codec.
 const CAPTURE: [u8; 19] = [
     0xf1, 0x1f, 0xe2, 0x2e, 0xb6, 0x6b, 0xa8, 0x8a, 0, 8, 0x85, 0, 0, 0, 0, 1, 0x11, 1, 0xed,
