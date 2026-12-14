@@ -6,13 +6,15 @@ use crate::tests::response;
 use crate::{MAX_REQUEST, Slot};
 use std::collections::VecDeque;
 
-struct Port {
+pub(super) struct Port {
     sent: Vec<u8>,
-    incoming: VecDeque<u8>,
-    write_limit: usize,
+    pub(super) incoming: VecDeque<u8>,
+    pub(super) write_limit: usize,
     read_limit: usize,
-    shifting: bool,
+    pub(super) shifting: bool,
     fault: Option<IoError>,
+    pub(super) high: bool,
+    pub(super) events: Vec<&'static str>,
 }
 
 impl Default for Port {
@@ -24,6 +26,8 @@ impl Default for Port {
             read_limit: usize::MAX,
             shifting: false,
             fault: None,
+            high: false,
+            events: Vec::new(),
         }
     }
 }
@@ -55,7 +59,7 @@ fn verify(deadline: u64) -> Result<Driver<Port>, Failure> {
     Ok(driver)
 }
 
-fn sent(driver: &mut Driver<Port>, request: Request) -> Result<(), Failure> {
+pub(super) fn sent(driver: &mut Driver<Port>, request: Request) -> Result<(), Failure> {
     assert_eq!(
         core::mem::take(&mut driver.uart.sent),
         request
