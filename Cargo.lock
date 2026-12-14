@@ -1987,7 +1987,9 @@ version = "0.1.0"
 name = "rsk-bio"
 version = "0.1.0"
 dependencies = [
+ "rsk-crypto",
  "rsk-fpm583f",
+ "rsk-fs",
 ]
 
 [[package]]

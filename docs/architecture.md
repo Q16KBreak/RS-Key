@@ -202,7 +202,7 @@ the worker runs a scrubbed reboot.
 tests. The diagram and its dependency counts are checked against the
 workspace manifests.
 
-![Crate dependency layers: 34 crates in 10 tiers, from the 3 device binaries at the top, down through the 8 applets, to the 1 secrets crate at the bottom. All 134 in-workspace dependencies point strictly downward, and applet-to-applet edges number 0.](images/crate-graph.svg)
+![Crate dependency layers: 34 crates in 10 tiers, from the 3 device binaries at the top, down through the 8 applets, to the 1 secrets crate at the bottom. All 136 in-workspace dependencies point strictly downward, and applet-to-applet edges number 0.](images/crate-graph.svg)
 
 | Crate | Role |
 |---|---|
@@ -213,7 +213,7 @@ workspace manifests.
 | `rsk-sdk` | APDU and BER-TLV codecs, applet dispatch, status words, RNG and presence traits |
 | `rsk-usb` | CTAPHID and CCID transport state, USB identity and the shared worker ABI |
 | `rsk-fpm583f` | FPM583F UART, cancellation, switched power, slot inventory, enrollment and matching; not linked into the default firmware. Module replies are not proof of user verification. |
-| `rsk-bio` | Channel-bound enrollment, inventory checks and match candidates over a typed sensor interface. Optional FPM583F adapter; no credential authorization or default firmware linkage. |
+| `rsk-bio` | Channel-bound enrollment, template bindings, inventory reconciliation and persistent UV retries. Optional FPM583F adapter; no credential authorization or default firmware linkage. |
 | `rsk-fido` | CTAP2 and U2F, credential and PIN/UV policy, extensions, attestation and seed management |
 | `rsk-openpgp` | OpenPGP card data, PIN state, key lifecycle, crypto and attestation |
 | `rsk-piv` | PIV slot policies, PIN and management authentication, key and certificate lifecycle and private operations |
@@ -272,6 +272,23 @@ Files use 16-bit IDs. The applets' reset paths select the records they
 own. Shared records have explicit reset rules. The payload ring uses
 `sequential-storage`, while the authenticated directories and counter
 banks use their own journal formats.
+
+### Biometric records
+
+The optional service retains the experimental v1 payloads inside the main
+store. `0xC200` holds the directory generation and isolation flag, `0xC201`
+the reset marker and `0xC210`–`0xC21F` the 16 template bindings. A binding
+keeps its stage, generation, 16-byte ID and UTF-8 name. The legacy CRC-32
+detects format errors; the authenticated store protects the record. Only
+the final transition from pending to authorized makes a slot usable. A
+saved template left behind by a power cut cannot authorize a match.
+
+`0x1092` holds `[1, remaining, !remaining]` with a limit of eight attempts
+shared by HID and CCID. The service checks physical occupancy before
+matching and reads back the debit before starting identification. A lost
+reply cannot restore a retry. A current bound match or a verified PIN
+restores the budget. Missing or malformed state never refreshes it.
+Occupancy cannot distinguish a replacement in the same physical slot.
 
 ### Keys and credential IDs
 

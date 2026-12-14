@@ -1341,6 +1341,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsk-bio"
+version = "0.1.0"
+dependencies = [
+ "rsk-crypto",
+ "rsk-fs",
+]
+
+[[package]]
 name = "rsk-bip39"
 version = "0.1.0"
 dependencies = [
@@ -1459,6 +1467,7 @@ dependencies = [
  "embedded-graphics-simulator",
  "embedded-storage-async",
  "rp2350-emu",
+ "rsk-bio",
  "rsk-crypto",
  "rsk-devconf",
  "rsk-device",

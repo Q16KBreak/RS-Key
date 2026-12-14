@@ -13,9 +13,14 @@ workspace = true
 
 [features]
 fpm583f = ["dep:rsk-fpm583f"]
+kani-soft = ["rsk-crypto/kani-soft"]
 
 [dependencies]
+# The same authenticated file API and legacy CRC-32 as the FIDO applet.
+rsk-fs = { workspace = true }
+rsk-crypto = { workspace = true }
 rsk-fpm583f = { path = "../rsk-fpm583f", optional = true }
 
 [dev-dependencies]
+rsk-fs = { workspace = true, features = ["test-util"] }
 rsk-fpm583f = { path = "../rsk-fpm583f" }

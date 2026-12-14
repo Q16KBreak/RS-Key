@@ -3,6 +3,9 @@
 
 # FPM583F build history
 
+- **Biometric bindings.** Keep v1 template IDs and retry records, check
+  inventory before matching, and debit the shared retry budget before the
+  sensor can report a result. Still opt-in library code. **bcdDevice → 0x0C02.**
 - **Biometric sessions.** Bind enrollment samples and match observations to
   one channel, check physical slots before and after enrollment, and support
   an optional FPM583F backend. Not enabled in firmware. **bcdDevice → 0x0C01.**
