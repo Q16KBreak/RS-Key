@@ -68,6 +68,7 @@ import sys
 import tomllib
 
 import gate_lines
+from fingerprint_overlay import runner_text
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 CHECK = pathlib.Path("scripts/check.sh")
@@ -180,7 +181,8 @@ def selects_tree(tail):
 
 def rows(root, path):
     """(verb, arguments, executed, comment) per cargo invocation in `path`."""
-    for body, runs in READ[path]((root / path).read_text()):
+    text = runner_text(root / path) if path == CHECK else (root / path).read_text()
+    for body, runs in READ[path](text):
         live, quoted = gate_lines.split_at_comment(body)
         for segment, executed in ((live, runs), (quoted, False)):
             for verb, tail in commands(segment):

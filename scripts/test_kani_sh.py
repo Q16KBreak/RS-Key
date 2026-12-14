@@ -25,6 +25,7 @@ import subprocess
 import pytest
 
 import kani_gate
+from fingerprint_overlay import runner_text
 
 RUNNER = kani_gate.ROOT / kani_gate.RUNNER
 
@@ -39,7 +40,7 @@ exit "${KANI_RC:-0}"
 
 def floors():
     """The live floors, so a raise in `kani.sh` moves the fixtures with it."""
-    found = dict(re.findall(r"^(FLOOR_\w+|COVERS_\w+)=(\d+)$", RUNNER.read_text(), re.M))
+    found = dict(re.findall(r"^(FLOOR_\w+|COVERS_\w+)=(\d+)$", runner_text(RUNNER), re.M))
     assert {"FLOOR_pr", "COVERS_pr"} <= found.keys(), found
     return {k: int(v) for k, v in found.items()}
 

@@ -69,8 +69,6 @@ echo "== building the emulator"
 CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true CARGO_PROFILE_RELEASE_OVERFLOW_CHECKS=true \
   cargo build --release --manifest-path tools/emu/Cargo.toml --target "$HOST" \
   --features security-trace
-
-echo "== fingerprint enrollment and passkeys (HID and CCID)"
 python tests/fingerprint_client.py "$EMU"
 
 echo
