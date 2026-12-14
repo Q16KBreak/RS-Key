@@ -183,6 +183,24 @@ build with `--features no-touch` for a no-touch build (the automated test
 suites need it). Every compile-time knob, including the flash size, LED pin and
 USB identity, is in [docs/build.md](docs/build.md).
 
+### FPM583F fingerprint firmware (2 MiB)
+
+The default build does not include the reader. For a Waveshare RP2350-One
+with 2 MiB of flash, use Nix with flakes enabled. If you already have
+`fpm583f-v2` checked out, run just the `nix` command from the repository root.
+
+```sh
+git clone --branch fpm583f-v2 https://github.com/Q16KBreak/RS-Key.git RS-Key-FPM583F
+cd RS-Key-FPM583F
+nix develop -c env BOARD=waveshare-one FLASH_SIZE=2M KVMAIN=896K \
+  bash scripts/build.sh --features fingerprint-fpm583f
+```
+
+The combined TrustZone image is `target/trustzone/combined.uf2`. This build
+uses the normal firmware's OTP policy. Before flashing, check the
+[GP0–GP3 wiring and power switch](docs/fpm583f/guide.md#wiring-and-power)
+and [OTP sealing requirements](docs/otp-fuses.md).
+
 ## Development setup
 
 `nix develop` is the whole setup: Rust with the `thumbv8m.main-none-eabihf`
