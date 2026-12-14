@@ -388,11 +388,10 @@ pub fn get_assertion<S: Storage, R: Rng>(
     previewsign::check_ga(&req.ext_preview_sign, req.allow_len)?;
 
     let rp_id_hash = sha256(req.rp_id.as_bytes());
-    let verified = enforce_pin(ctx, &req, &rp_id_hash, proto)?;
-    // §6.2.2 step 8: a built-in UV ceremony IS the evidence of user interaction, so
-    // the response asserts presence. Normalising `up` here carries that through the
-    // UP flag and the getNextAssertion legs; the poll itself is skipped below.
-    req.up |= verified.up_collected;
+    let mut verified = enforce_pin(ctx, &req, &rp_id_hash, proto)?;
+    // A silent allowList/excludeList probe may authenticate with a fingerprint
+    // token, but must not claim or spend the gesture reserved for the ceremony.
+    verified.up_collected &= req.up;
 
     let mut seed = ctx.load_keydev().ok_or(CtapError::Other)?;
     let result = get_assertion_inner(ctx, &req, &rp_id_hash, seed.expose(), verified, out);

@@ -5,6 +5,8 @@ BioEnrollment. Set a client PIN first, then use a fingerprint manager to add
 a finger. Lift and press again for each sample. Keep the PIN: it authorizes
 template management and restores the biometric retry budget. A sign-in
 cannot authorize adding a finger. Each new sign-in needs a fresh touch.
+If the browser checks which passkey to use first, that check does not
+consume the touch needed for sign-in.
 
 Windows can request permission to write the key's shared large-blob array
 when registering or using a passkey. The reader accepts this combined request

@@ -163,8 +163,10 @@ def enroll(device, other, touch):
 def passkey(device, touch):
     client = Fido2Client(device, DefaultClientDataCollector(f"https://{RP}"), FingerOnly())
     server = Fido2Server(PublicKeyCredentialRpEntity(id=RP, name="Reader test"))
+    prf = {"prf": {"eval": {"first": os.urandom(32)}}}
     creation, state = server.register_begin(
-        USER, resident_key_requirement=ResidentKeyRequirement.REQUIRED, user_verification=UV
+        USER, resident_key_requirement=ResidentKeyRequirement.REQUIRED, user_verification=UV,
+        extensions=prf,
     )
     registration = touch("identify", lambda: client.make_credential(creation.public_key))
     data = server.register_complete(state, registration)
@@ -183,6 +185,19 @@ def passkey(device, touch):
         counter = auth.counter
         print(f"Login {login}: fresh touch, UP + UV, signature verified, counter={counter}")
 
+    # With an allowList the client first sends a silent getAssertion. Only the
+    # real assertion can spend the touch and return the vault's PRF output.
+    initial = registration.client_extension_results.prf.results.first
+    assert len(initial) == 32
+    request, state = server.authenticate_begin(
+        credentials=[credential], user_verification=UV, extensions=prf,
+    )
+    selection = touch("identify", lambda: client.get_assertion(request.public_key))
+    response = selection.get_response(0)
+    assert server.authenticate_complete(state, [credential], response) == credential
+    assert response.client_extension_results.prf.results.first == initial
+    print("After silent selection: signature verified, PRF matches registration")
+
 
 def windows_permissions(device, other, ccid, touch):
     ctap = Ctap2(device)
@@ -197,6 +212,13 @@ def windows_permissions(device, other, ccid, touch):
             pin.get_uv_token(bits, site)
     assert pin.get_uv_retries() == before
     token = touch("identify", lambda: pin.get_uv_token(perms, RP))
+    probe = bytes(32)
+    with refused(CtapError.ERR.NO_CREDENTIALS):
+        ctap.get_assertion(
+            RP, probe, allow_list=[{"id": os.urandom(32), "type": "public-key"}],
+            options={"up": False}, pin_uv_protocol=pin.protocol.VERSION,
+            pin_uv_param=pin.protocol.authenticate(token, probe),
+        )
     challenge = os.urandom(32)
 
     def register(site):
