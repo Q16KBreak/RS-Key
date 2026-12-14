@@ -92,6 +92,53 @@ fn matching(deadline: u64) -> Result<Driver<Port>, Failure> {
 const HIT: [u8; 6] = [0, 1, 0, 99, 0, 3];
 
 #[test]
+fn no_finger_waits_for_a_press_inside_the_same_verification() -> Result<(), Failure> {
+    let mut driver = matching(10_000)?;
+    exchange(&mut driver, 3, Request::MatchResult, 4, &[])?;
+    assert_eq!(
+        exchange(&mut driver, 1_000, Request::MatchResult, 8, &[])?,
+        None
+    );
+    for now in (1_200..3_200).step_by(200) {
+        driver.poll(now - 1)?;
+        assert!(driver.uart.sent.is_empty());
+        exchange(&mut driver, now, Request::Finger, 0, &[0])?;
+    }
+    exchange(&mut driver, 3_200, Request::Finger, 0, &[1])?;
+    exchange(&mut driver, 3_201, Request::Match, 0, &[])?;
+    assert_eq!(
+        exchange(&mut driver, 3_202, Request::MatchResult, 0, &HIT)?,
+        Some(Observation::Matched {
+            slot: Slot::new(3).map_err(Failure::Protocol)?,
+            score: 99
+        })
+    );
+    assert!(driver.ready());
+    Ok(())
+}
+
+#[test]
+fn waiting_after_no_finger_honors_cancel_and_the_original_deadline() -> Result<(), Failure> {
+    for cancel in [true, false] {
+        let mut driver = matching(300)?;
+        // Ignore even a stale-looking match payload on a non-success completion.
+        assert_eq!(
+            exchange(&mut driver, 3, Request::MatchResult, 8, &HIT)?,
+            None
+        );
+        exchange(&mut driver, 203, Request::Finger, 0, &[0])?;
+        if cancel {
+            driver.cancel(204);
+        } else {
+            assert_eq!(driver.poll(300), Err(Failure::Timeout));
+        }
+        assert!(driver.ready());
+        assert!(driver.uart.sent.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
 fn cannot_adopt_a_response_or_replace_an_active_operation() -> Result<(), Failure> {
     let mut op = Operation::verify(0, 100);
     op.next_request(0)?;

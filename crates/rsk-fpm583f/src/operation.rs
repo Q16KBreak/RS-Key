@@ -53,6 +53,7 @@ pub enum Failure {
 #[derive(Clone, Copy)]
 enum Goal {
     Match,
+    AwaitPress,
     Capture { slot: Slot, sample: u8 },
     Check(Slot),
     Erasing(Slot),
@@ -112,7 +113,7 @@ impl Operation {
             phase: Phase::Ready {
                 request: match goal {
                     Goal::Count | Goal::Scan { .. } => Request::Count,
-                    Goal::Match | Goal::Capture { .. } => Request::Finger,
+                    Goal::Match | Goal::AwaitPress | Goal::Capture { .. } => Request::Finger,
                     Goal::Check(slot) | Goal::Erasing(slot) => Request::Occupied(slot),
                     Goal::Clear => Request::Clear,
                 },
@@ -192,8 +193,23 @@ impl Operation {
         reply: Reply,
     ) -> Result<Option<Observation>, Failure> {
         let next = match (request, reply) {
-            (Request::Finger, Reply::Finger(true))
-            | (
+            // The module's capture window can close before the host's deadline.
+            // Resume only after a press, without another inventory or UV attempt.
+            (Request::MatchResult, Reply::NoFinger) => {
+                self.goal = Goal::AwaitPress;
+                self.repoll(Request::Finger, now_ms);
+                return Ok(None);
+            }
+            (Request::Finger, Reply::Finger(present)) => match (self.goal, present) {
+                (Goal::Match, false) | (Goal::AwaitPress, true) => Request::Match,
+                (Goal::Capture { sample, .. }, false) => Request::Capture(sample),
+                (Goal::Match | Goal::Capture { .. }, true) | (Goal::AwaitPress, false) => {
+                    self.repoll(request, now_ms);
+                    return Ok(None);
+                }
+                _ => return Err(Failure::Unexpected),
+            },
+            (
                 Request::Finger
                 | Request::MatchResult
                 | Request::CaptureResult
@@ -201,17 +217,9 @@ impl Operation {
                 | Request::SaveResult(_),
                 Reply::Busy,
             ) => {
-                self.phase = Phase::Ready {
-                    request,
-                    due_ms: now_ms.saturating_add(QUERY_INTERVAL_MS),
-                };
+                self.repoll(request, now_ms);
                 return Ok(None);
             }
-            (Request::Finger, Reply::Finger(false)) => match self.goal {
-                Goal::Match => Request::Match,
-                Goal::Capture { sample, .. } => Request::Capture(sample),
-                _ => return Err(Failure::Unexpected),
-            },
             (Request::Match, Reply::Ack) => Request::MatchResult,
             (Request::MatchResult, Reply::NoMatch) => return Ok(Some(Observation::NoMatch)),
             (Request::MatchResult, Reply::Matched { slot, score }) => {
@@ -280,6 +288,13 @@ impl Operation {
             due_ms: now_ms,
         };
         Ok(None)
+    }
+
+    fn repoll(&mut self, request: Request, now_ms: u64) {
+        self.phase = Phase::Ready {
+            request,
+            due_ms: now_ms.saturating_add(QUERY_INTERVAL_MS),
+        };
     }
 
     fn confirm_empty(occupied: bool) -> Result<Option<Observation>, Failure> {

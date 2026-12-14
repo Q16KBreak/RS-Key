@@ -5,6 +5,9 @@ BioEnrollment. Set a client PIN first, then use a fingerprint manager to add
 a finger. Lift and press again for each sample. Keep the PIN: it authorizes
 template management and restores the biometric retry budget. A sign-in
 cannot authorize adding a finger. Each new sign-in needs a fresh touch.
+If the reader's first capture window closes before you touch it, press and
+hold the enrolled finger while the client is still waiting. You do not need
+to restart the request. A mismatched finger still ends the attempt.
 With `alwaysUv` enabled, only a configured on-device PIN pad keeps U2F
 available. A fingerprint does not replace that PIN prompt.
 
