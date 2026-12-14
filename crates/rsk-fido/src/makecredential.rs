@@ -38,7 +38,7 @@ use rsk_secret::Secret;
 
 use crate::cbordec::{cbor, def_arr, def_map, parse_credential_descriptors, skip_value};
 use crate::cert;
-use crate::clientpin::{UvOutcome, builtin_uv_enabled, builtin_uv_step};
+use crate::clientpin::{UvOutcome, builtin_uv_step, ceremony_uv_enabled};
 use crate::consts::{
     AAGUID, ALG_ED25519, ALG_EDDSA, ALG_ES256, ALG_ES256K, ALG_ES384, ALG_ES512, ALG_ESP256,
     ALG_ESP384, ALG_ESP512, ALG_MLDSA44, ALG_MLDSA65, ALG_MLDSA87, ATT_FMT_NONE, ATT_FMT_PACKED,
@@ -472,7 +472,7 @@ pub fn make_credential<S: Storage, R: Rng>(
     if req.up == Some(false) {
         return Err(CtapError::InvalidOption);
     }
-    if req.uv && !builtin_uv_enabled(ctx.fs, ctx.presence) {
+    if req.uv && !ceremony_uv_enabled(ctx)? {
         return Err(CtapError::InvalidOption);
     }
     // §6.1.2 step 2 ahead of every check below — where the oracle puts it: a
@@ -614,14 +614,14 @@ fn enforce_pin<S: Storage, R: Rng>(
                 ctx.state.paut.rp_id_hash = *rp_id_hash;
                 ctx.state.paut.has_rp_id = true;
             }
-            Ok(UvOutcome::token(ctx.state.paut.uv_method))
+            UvOutcome::token(ctx)
         }
         None => {
             let always_uv = crate::config::always_uv_enabled(ctx.fs);
             // §6.1.2 step 6.3: with alwaysUv on and a configured pad, a token-less
             // request is UPGRADED to built-in UV rather than refused. Step 11.2 then
             // runs the ceremony for either route.
-            if req.uv || (always_uv && builtin_uv_enabled(ctx.fs, ctx.presence)) {
+            if req.uv || (always_uv && ceremony_uv_enabled(ctx)?) {
                 return builtin_uv_step(ctx);
             }
             // alwaysUv without a way to verify (§6.1.2 steps 6.2/6.4): clientPin is

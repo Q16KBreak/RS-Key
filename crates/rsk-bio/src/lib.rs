@@ -19,14 +19,14 @@ mod bindings;
 mod directory;
 mod records;
 pub use bindings::{Event, Pending, Receipt};
-pub use directory::{MAX_RETRIES, configured, restore_after_pin, retries};
-pub use records::StoreError;
+pub use directory::{MAX_RETRIES, Templates, configured, rename, restore_after_pin, retries};
+pub use records::{NAME_MAX, StoreError};
 
 #[cfg(any(test, feature = "fpm583f"))]
 mod fpm583f;
 
 pub const MAX_TEMPLATES: u16 = 16;
-const SESSION_MS: u64 = 30_000;
+pub const SESSION_MS: u64 = 30_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Channel {
@@ -61,11 +61,41 @@ pub enum Reading {
 /// reject new work until cancelled wire traffic has drained.
 pub trait Sensor {
     type Error;
-    const SAMPLES: u8;
+    fn samples(&self) -> u8;
     fn start(&mut self, command: Command, now_ms: u64, deadline_ms: u64)
     -> Result<(), Self::Error>;
     fn poll(&mut self, now_ms: u64) -> Result<Option<Reading>, Self::Error>;
     fn cancel(&mut self, now_ms: u64);
+}
+
+/// A backend offered for CTAP management must acknowledge physical erasure.
+/// Removing an already absent slot succeeds, so a torn erase can be retried.
+pub trait ManagedSensor: Sensor {
+    fn remove(&mut self, slot: u16) -> Result<(), Self::Error>;
+    fn clear(&mut self) -> Result<(), Self::Error>;
+}
+
+// A worker can lend the service its board-specific sensor without making
+// either the transport or the applet generic over that board.
+impl<T: Sensor + ?Sized> Sensor for &mut T {
+    type Error = T::Error;
+    fn samples(&self) -> u8 {
+        (**self).samples()
+    }
+    fn start(
+        &mut self,
+        command: Command,
+        now_ms: u64,
+        deadline_ms: u64,
+    ) -> Result<(), Self::Error> {
+        (**self).start(command, now_ms, deadline_ms)
+    }
+    fn poll(&mut self, now_ms: u64) -> Result<Option<Reading>, Self::Error> {
+        (**self).poll(now_ms)
+    }
+    fn cancel(&mut self, now_ms: u64) {
+        (**self).cancel(now_ms);
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -315,7 +345,9 @@ impl<S: Sensor> Service<S> {
                 None
             }
             (Step::Capture(mut enrollment), Reading::Sample { remaining }) => {
-                if remaining == 0 || S::SAMPLES.checked_sub(enrollment.sample) != Some(remaining) {
+                if remaining == 0
+                    || self.sensor.samples().checked_sub(enrollment.sample) != Some(remaining)
+                {
                     return Err(Error::Unexpected);
                 }
                 enrollment.sample += 1;

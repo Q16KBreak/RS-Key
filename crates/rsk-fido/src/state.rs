@@ -22,7 +22,7 @@ use crate::hmacsecret::{SALT_AUTH_MAX, SALT_ENC_MAX};
 pub const PERM_MC: u8 = 0x01; // makeCredential
 pub const PERM_GA: u8 = 0x02; // getAssertion
 pub const PERM_CM: u8 = 0x04; // credentialManagement
-pub const PERM_BE: u8 = 0x08; // bioEnrollment (unsupported)
+pub const PERM_BE: u8 = 0x08; // bioEnrollment (PIN only)
 pub const PERM_LBW: u8 = 0x10; // largeBlobWrite
 pub const PERM_ACFG: u8 = 0x20; // authenticatorConfiguration
 pub const PERM_PCMR: u8 = 0x40; // per-credential-management read-only
@@ -361,6 +361,8 @@ pub struct VacantMse(());
 /// All clientPIN state that must survive between CBOR commands within one power
 /// cycle.
 pub struct FidoState {
+    #[cfg(any(test, feature = "biometrics"))]
+    pub fingerprint: Option<crate::fingerprint::Reader>,
     ephemeral: [u8; 32],
     ephemeral_set: bool,
     /// Cached `getKeyAgreement` public key `d·G` for the current `ephemeral`
@@ -428,6 +430,8 @@ impl Default for FidoState {
 impl FidoState {
     pub const fn new() -> Self {
         Self {
+            #[cfg(any(test, feature = "biometrics"))]
+            fingerprint: None,
             ephemeral: [0; 32],
             ephemeral_set: false,
             ephemeral_pub: ([0; 32], [0; 32]),
@@ -446,6 +450,13 @@ impl FidoState {
             led_written: false,
             phy_written: false,
         }
+    }
+
+    pub(crate) fn has_reader(&self) -> bool {
+        #[cfg(any(test, feature = "biometrics"))]
+        return self.fingerprint.is_some();
+        #[cfg(not(any(test, feature = "biometrics")))]
+        false
     }
 
     /// Take and clear the "a vendor write took the LED block" signal.
@@ -544,11 +555,23 @@ impl FidoState {
         let audit_boot_logged = self.audit_boot_logged;
         let warm_boot = self.warm_boot;
         let channel = self.channel;
-        *self = Self::new();
+        self.restart();
         self.devk_source = devk_source;
         self.audit_boot_logged = audit_boot_logged;
         self.warm_boot = warm_boot;
         self.channel = channel;
+    }
+
+    /// A new worker drops all session data but keeps its physical reader.
+    pub fn restart(&mut self) {
+        #[cfg(any(test, feature = "biometrics"))]
+        let reader = self.fingerprint.take();
+        *self = Self::new();
+        #[cfg(any(test, feature = "biometrics"))]
+        if let Some(mut reader) = reader {
+            reader.abort();
+            self.fingerprint = Some(reader);
+        }
     }
 
     /// The clientPIN soft lock to persist across a warm reset (see [`PinLock`]).
@@ -605,6 +628,10 @@ impl FidoState {
     /// credMgmt cursor goes with it, like [`Self::stop_using_token`].
     /// Refines `RSKeySecurityState!NoTokenAfterInvalidation` — SEC-FIDO-003.
     pub fn reset_pin_uv_auth_token(&mut self, rng: &mut impl Rng) {
+        #[cfg(any(test, feature = "biometrics"))]
+        if let Some(reader) = &mut self.fingerprint {
+            reader.abort();
+        }
         self.cm.reset();
         rng.fill(&mut self.paut.token);
         self.paut.permissions = 0;
@@ -621,6 +648,10 @@ impl FidoState {
     /// `beginUsingPinUvAuthToken` — marks the token in use and starts its usage
     /// timer at `now_ms` (CTAP 2.1 §6.5.5.7).
     pub fn begin_using_token(&mut self, user_is_present: bool, now_ms: u64) {
+        #[cfg(any(test, feature = "biometrics"))]
+        if let Some(reader) = &mut self.fingerprint {
+            reader.token_channel = self.channel;
+        }
         self.paut.user_present = user_is_present;
         self.paut.user_verified = true;
         self.paut.uv_method = crate::uvm::Method::PasscodeExternal;
@@ -646,6 +677,10 @@ impl FidoState {
     /// stays `in_use` (lbw is deliberately retained); it retires on its usage timer.
     pub fn consume_after_user_presence(&mut self) {
         if self.paut.in_use {
+            #[cfg(any(test, feature = "biometrics"))]
+            if let Some(reader) = &mut self.fingerprint {
+                reader.abort();
+            }
             self.paut.permissions &= PERM_LBW;
             self.paut.user_present = false;
             self.paut.user_verified = false;
@@ -658,6 +693,10 @@ impl FidoState {
     /// zero permissions make every downstream check fail closed.
     /// Refines `RSKeySecurityState!NoTokenAfterInvalidation` — SEC-FIDO-003.
     pub fn stop_using_token(&mut self) {
+        #[cfg(any(test, feature = "biometrics"))]
+        if let Some(reader) = &mut self.fingerprint {
+            reader.abort();
+        }
         self.paut.in_use = false;
         self.paut.permissions = 0;
         self.paut.has_rp_id = false;
@@ -741,17 +780,22 @@ impl FidoState {
         self.paut.in_use && self.paut.user_verified
     }
 
-    /// `getUserPresentFlagValue` — false unless a token is in use, and in practice
-    /// always false: no ceremony here mints a token carrying presence (see
-    /// [`crate::clientpin`]'s `issue_token` for why). The §6.1.2 step 14 / §6.2.2
-    /// step 9 presence gates deliberately do not consult it — reading it there is
-    /// only correct together with the decision that would set it.
+    /// Only an in-use RP-bound fingerprint token can carry a fresh gesture.
     pub fn user_present(&self) -> bool {
         self.paut.in_use && self.paut.user_present
     }
 
     /// Verify a `pinUvAuthParam` MAC over `data` under the current token.
     pub fn verify_token(&self, proto: PinProto, data: &[u8], param: &[u8]) -> bool {
+        #[cfg(any(test, feature = "biometrics"))]
+        if (self.paut.permissions & PERM_BE != 0 || self.paut.uv_method.is_fingerprint())
+            && self
+                .fingerprint
+                .as_ref()
+                .is_none_or(|reader| reader.token_channel != self.channel)
+        {
+            return false;
+        }
         pinproto::verify(proto, &self.paut.token, data, param)
     }
 }
@@ -778,6 +822,8 @@ impl Drop for FidoState {
         // until someone decides whether it is a secret. Nothing else would catch a
         // new key that misses the scrub — the host probe observes only today's keys.
         let Self {
+            #[cfg(any(test, feature = "biometrics"))]
+                fingerprint: _, // A worker handle and a public, pending template ID.
             ephemeral,
             ephemeral_set: _,
             // `d·G` — what getKeyAgreement hands to the host.

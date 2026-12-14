@@ -32,6 +32,39 @@ use crate::u2f::U2fGate;
 /// How many extensions getInfo names (0x02).
 const EXTENSIONS: u64 = 9 + if cfg!(feature = "preview-sign") { 1 } else { 0 };
 
+/// A PIN pad and a fingerprint reader are distinct UV methods. A pad is also
+/// usable by U2F; a reader must never impersonate a PIN entry backend.
+pub struct Verification {
+    pad: bool,
+    enrolled: Option<bool>,
+}
+
+impl From<bool> for Verification {
+    fn from(pad: bool) -> Self {
+        Self {
+            pad,
+            enrolled: None,
+        }
+    }
+}
+
+impl Verification {
+    pub(crate) fn read<S: rsk_fs::Storage, R: crate::Rng>(
+        ctx: &mut crate::Ctx<S, R>,
+    ) -> Result<Self, CtapError> {
+        let pad = ctx.presence.uv_available();
+        #[cfg(any(test, feature = "biometrics"))]
+        if ctx.state.has_reader() {
+            let enrolled = rsk_bio::configured(ctx.fs).map_err(crate::fingerprint::store_error)?;
+            return Ok(Self {
+                pad,
+                enrolled: Some(enrolled),
+            });
+        }
+        Ok(pad.into())
+    }
+}
+
 /// Encode the getInfo response map into `out`; returns the byte length.
 /// `pin_set` reflects whether a PIN is configured (`options.clientPin`);
 /// `min_pin_len` / `force_change` mirror EF_MINPINLEN (0x0D / 0x0C).
@@ -42,10 +75,7 @@ const EXTENSIONS: u64 = 9 + if cfg!(feature = "preview-sign") { 1 } else { 0 };
 /// (`enableEnterpriseAttestation` / `toggleAlwaysUv`). Platforms (and the FIDO
 /// conformance tool) only exercise those paths when the option is present. Keep in
 /// sync with `metadata/rs-key.metadata.json`.
-/// `builtin_uv` advertises `options.uv` (built-in user verification — the
-/// trusted-display PIN pad): present only on a build that can collect a PIN on its
-/// own UI, with the value tracking whether a PIN is configured. Standard (screenless)
-/// keys pass `false` and the key is omitted entirely.
+/// `builtin_uv` advertises `options.uv` only for an attached reader or PIN pad.
 /// `remaining_rk` is the live free discoverable-credential count (getInfo 0x14).
 // Each argument is a distinct getInfo input the caller already holds; a params
 // struct would only relocate them, not reduce the surface.
@@ -57,7 +87,7 @@ pub fn get_info(
     pin_complexity: bool,
     ea_enabled: bool,
     always_uv: bool,
-    builtin_uv: bool,
+    builtin_uv: impl Into<Verification>,
     remaining_rk: u16,
     enc_identifier: Option<&[u8; ENC_GETINFO_MEMBER_LEN]>,
     enc_cred_store_state: Option<&[u8; ENC_GETINFO_MEMBER_LEN]>,
@@ -72,7 +102,7 @@ pub fn get_info(
         pin_complexity,
         ea_enabled,
         always_uv,
-        builtin_uv,
+        builtin_uv.into(),
         remaining_rk,
         enc_identifier,
         enc_cred_store_state,
@@ -90,7 +120,7 @@ fn write_info<W: Write>(
     pin_complexity: bool,
     ea_enabled: bool,
     always_uv: bool,
-    builtin_uv: bool,
+    verification: Verification,
     remaining_rk: u16,
     enc_identifier: Option<&[u8; ENC_GETINFO_MEMBER_LEN]>,
     enc_cred_store_state: Option<&[u8; ENC_GETINFO_MEMBER_LEN]>,
@@ -100,8 +130,11 @@ fn write_info<W: Write>(
     // need the extra byte). Three members are conditional: `largeblob-ext` drops 0x0B
     // with the command it describes, and 0x19 / 0x1E each need a persistent token to
     // key them.
+    let reader = verification.enrolled.is_some();
+    let builtin_uv = reader || verification.pad;
     enc.map(
         23 + u64::from(!LARGE_BLOB_EXT)
+            + 2 * u64::from(reader)
             + u64::from(enc_identifier.is_some())
             + u64::from(enc_cred_store_state.is_some()),
     )?;
@@ -122,7 +155,7 @@ fn write_info<W: Write>(
     // U2F_V2 goes while alwaysUv has CTAP1/U2F off (§7.2.4), unless a pad with a PIN set
     // protects it; `U2fGate::of` decides that for every U2F answer. The conformance run is
     // alwaysUv-off, so there the list stays all five.
-    let u2f = U2fGate::of(always_uv, builtin_uv && pin_set) != U2fGate::Disabled;
+    let u2f = U2fGate::of(always_uv, verification.pad && pin_set) != U2fGate::Disabled;
     enc.u8(0x01)?.array(3 + u64::from(u2f))?;
     if u2f {
         enc.str("U2F_V2")?;
@@ -156,8 +189,8 @@ fn write_info<W: Write>(
     // 0x04 options — text keys in canonical order (length, then bytewise). "ep"
     // (enterprise attestation) sorts first among the 2-char keys; "uv" (built-in
     // user verification) sorts right after "up" (0x75 0x76 > 0x75 0x70) and is
-    // present only when the build can collect a PIN on its own UI (the trusted
-    // display); "alwaysUv" sorts first among the 8-char keys (before "credMgmt");
+    // present for a reader or trusted PIN pad; "alwaysUv" sorts first among
+    // the 8-char keys (before "credMgmt");
     // "perCredMgmtRO" (13) lands between "largeBlobs" (10) and "pinUvAuthToken"
     // (14); "makeCredUvNotRqd" is the longest key, so it sorts last.
     //
@@ -166,18 +199,20 @@ fn write_info<W: Write>(
     // supported instead" — and false and absent mean the same thing here, so the
     // key is simply not emitted.
     enc.u8(0x04)?
-        .map(11 + u64::from(!LARGE_BLOB_EXT) + u64::from(builtin_uv))?;
+        .map(11 + u64::from(!LARGE_BLOB_EXT) + u64::from(builtin_uv) + u64::from(reader))?;
     enc.str("ep")?.bool(ea_enabled)?;
     enc.str("rk")?.bool(true)?;
     enc.str("up")?.bool(true)?;
     if builtin_uv {
-        // Built-in UV verifies the same EF_PIN as clientPIN, so `true` = a PIN is
-        // configured (ready), `false` = supported but not yet configured.
-        enc.str("uv")?.bool(pin_set)?;
+        enc.str("uv")?
+            .bool(pin_set && (verification.pad || verification.enrolled == Some(true)))?;
     }
     enc.str("alwaysUv")?.bool(always_uv)?;
     enc.str("credMgmt")?.bool(true)?;
     enc.str("authnrCfg")?.bool(true)?;
+    if let Some(enrolled) = verification.enrolled {
+        enc.str("bioEnroll")?.bool(enrolled && pin_set)?;
+    }
     enc.str("clientPin")?.bool(pin_set)?;
     if !LARGE_BLOB_EXT {
         enc.str("largeBlobs")?.bool(true)?;
@@ -282,6 +317,13 @@ fn write_info<W: Write>(
     // minPinLengthRPIDs list accepts.
     enc.u8(0x10)?.u8(MAX_MIN_PIN_RPIDS as u8)?;
 
+    if reader {
+        // One attempt per request; UVM registry: fingerprint, optionally PIN pad.
+        enc.u8(0x11)?.u8(1)?;
+        enc.u8(0x12)?
+            .u8(if verification.pad { 0x06 } else { 0x02 })?;
+    }
+
     // 0x14 remainingDiscoverableCredentials — live estimate of free resident-key
     // slots (capacity minus the occupied EF_CRED slots), supplied by the caller.
     enc.u8(0x14)?.u16(remaining_rk)?;
@@ -297,11 +339,6 @@ fn write_info<W: Write>(
     // make us multi-format and subject to the lowest-index rule. Keep in sync with
     // the metadata statements.
     enc.u8(0x16)?.array(1)?.str(ATT_FMT_PACKED)?;
-
-    // 0x17 uvCountSinceLastPinEntry is deliberately ABSENT: it counts internal UV
-    // that was NOT a PIN entry, so a platform can force a PIN before the user forgets
-    // it — a biometric's problem. Built-in UV here IS the PIN (`builtin_uv` collects
-    // it on the pad and verifies EF_PIN on clientPIN's own counter), so no gap opens.
 
     // 0x18 longTouchForReset — false: a reset takes the same touch every other
     // presence check takes. CTAP 2.3 §6.4 cut the long-touch hold from 2.2's 10 s to

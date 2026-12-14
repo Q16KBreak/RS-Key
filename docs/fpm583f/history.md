@@ -3,6 +3,9 @@
 
 # FPM583F build history
 
+- **Fingerprint UV.** With a reader attached, expose PIN-authorized CTAP
+  enrollment and fresh, channel-bound fingerprint verification for passkeys.
+  Not enabled in the board firmware. **bcdDevice → 0x0C03.**
 - **Biometric bindings.** Keep v1 template IDs and retry records, check
   inventory before matching, and debit the shared retry budget before the
   sensor can report a result. Still opt-in library code. **bcdDevice → 0x0C02.**

@@ -26,6 +26,31 @@ fn directory_requires_a_reset_marker_and_distinct_ids_and_generations() -> Resul
 }
 
 #[test]
+fn template_listing_and_rename_only_use_the_named_authorized_slots() -> Result<()> {
+    let mut fs = Fs::new(RamStorage::new());
+    let (first, id, _) = directory::reserve(&mut fs, [1; 12])?;
+    directory::publish(&mut fs, first, id)?;
+    let (second, other, _) = directory::reserve(&mut fs, [2; 12])?;
+    directory::publish(&mut fs, second, other)?;
+    assert_eq!(
+        directory::rename(&mut fs, &[0; 16], "x"),
+        Err(StoreError::Stale)
+    );
+    directory::rename(&mut fs, &other, "右手")?;
+    let mut fs = Fs::new(fs.into_storage());
+    let templates = directory::Templates::load(&mut fs)?;
+    assert_eq!(templates.count(), 2);
+    let mut names = Vec::new();
+    templates.visit(&mut fs, |id, name| names.push((*id, name.to_owned())))?;
+    assert_eq!(names, [(id, String::new()), (other, "右手".to_owned())]);
+    transition(&mut fs, second.slot, Stage::Deleting)?;
+    assert_eq!(templates.visit(&mut fs, |_, _| {}), Err(StoreError::Stale));
+    assert_eq!(rename(&mut fs, second.slot, "x"), Err(StoreError::Stale));
+    assert_eq!(directory::Templates::load(&mut fs)?.count(), 1);
+    Ok(())
+}
+
+#[test]
 fn publishing_needs_the_original_id_generation_and_retry_record() -> Result<()> {
     let mut fs = Fs::new(RamStorage::new());
     let (binding, id, _) = directory::reserve(&mut fs, [7; 12])?;

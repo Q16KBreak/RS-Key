@@ -26,7 +26,7 @@ use rsk_crypto::sha256;
 use rsk_fs::Storage;
 
 use crate::cbordec::{cbor, def_map, parse_credential_descriptors, skip_value};
-use crate::clientpin::{UvOutcome, builtin_uv_enabled, builtin_uv_step};
+use crate::clientpin::{UvOutcome, builtin_uv_step, ceremony_uv_enabled};
 use crate::consts::{
     CRED_PROT_UV_OPTIONAL_WITH_LIST, CRED_PROT_UV_REQUIRED, CURVE_P256, EF_CRED, EF_PIN, FLAG_ED,
     FLAG_UP, FLAG_UV, LARGE_BLOB_EXT, MAX_CREDENTIAL_LIST_LEN, MAX_RESIDENT_CREDENTIALS,
@@ -348,7 +348,7 @@ pub fn get_assertion<S: Storage, R: Rng>(
     if req.pin_uv_auth_param.is_some() {
         req.uv = false;
     }
-    if req.uv && !builtin_uv_enabled(ctx.fs, ctx.presence) {
+    if req.uv && !ceremony_uv_enabled(ctx)? {
         return Err(CtapError::InvalidOption);
     }
     // …and moot on an `up:false` probe: built-in UV is a modal PIN entry, so one
@@ -463,7 +463,7 @@ fn enforce_pin<S: Storage, R: Rng>(
                 ctx.state.paut.rp_id_hash = *rp_id_hash;
                 ctx.state.paut.has_rp_id = true;
             }
-            Ok(UvOutcome::token(ctx.state.paut.uv_method))
+            UvOutcome::token(ctx)
         }
         // alwaysUv forces UV only for an assertion that asserts presence; the
         // platform's silent up:false pre-flight (credential discovery, e.g.
@@ -477,7 +477,7 @@ fn enforce_pin<S: Storage, R: Rng>(
             let always_uv = req.up && crate::config::always_uv_enabled(ctx.fs);
             // §6.2.2 steps 5.4 / 6.2: an explicit uv:true, or alwaysUv with a
             // configured pad, runs built-in UV instead of refusing the request.
-            if req.uv || (always_uv && builtin_uv_enabled(ctx.fs, ctx.presence)) {
+            if req.uv || (always_uv && ceremony_uv_enabled(ctx)?) {
                 return builtin_uv_step(ctx);
             }
             // §6.2.2 steps 5.1/5.5: clientPin is always an advertised option ID

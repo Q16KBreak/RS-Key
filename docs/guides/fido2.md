@@ -1,5 +1,12 @@
 # FIDO2 / WebAuthn / U2F
 
+Build `0x0C02` adds optional reader support in the FIDO applet. No board
+profile enables it yet. With a reader, set a client PIN before enrolling a
+finger and keep the PIN for template management and recovery. Changing the
+finger used for a sign-in cannot grant permission to add a new one. A FIDO
+reset also erases the fingerprint directory, including after an upgrade from
+an earlier reader build.
+
 Build `0x0BEE` keeps a FIDO HID response while USB IN is temporarily blocked.
 After 500 ms without write progress, the transport also listens for a new
 request or the active CBOR channel's CANCEL, so an abandoned response cannot

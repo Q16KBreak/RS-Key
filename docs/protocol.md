@@ -519,6 +519,23 @@ getAssertion/getNextAssertion walk, newest first. Equal creation times use
 descending storage-slot order. With more than 16 visible matches, the queue
 retains the newest 16; the first reply is the first entry in that same queue.
 
+An attached fingerprint reader adds CTAP `authenticatorBioEnrollment` (`0x09`,
+modality `1`). Detect **presence** of `options.bioEnroll` rather than testing
+its value: `false` means the reader is available for initial enrollment. Use
+clientPIN `0x09` with the **PIN** and `be` (`0x08` alone, no RP ID). Authenticate
+begin, capture, enumerate, rename and remove on the issuing channel. A template
+ID is 16 opaque bytes; friendly names are at most 64 UTF-8 bytes. Sensor info,
+modality and cancellation do not require a token. Only the enrolling channel
+can cancel that enrollment. No vendor sensor commands are exposed.
+
+With an enrolled finger, use `uv:true` or request an RP-bound `mc`/`ga` token
+through clientPIN `0x06`. One fresh match can supply presence for that ceremony;
+it does not replace the display's RP confirmation. The token cannot authorize
+enrollment, move between channels, or be reused after the presence test.
+ClientPIN `0x07` reports the shared biometric retry budget. A successful
+host PIN verification can unblock it. With no reader attached the original
+button and PIN-pad protocols are unchanged.
+
 RS-Key implements:
 
 - **FIDO2 / CTAP2** (`versions` advertises `FIDO_2_0`, `FIDO_2_1` and

@@ -28,6 +28,91 @@ fn enrolled<S: Storage>(fs: &mut Fs<S>) -> TestResult {
     pending.publish(fs, receipt).map_err(Error::Store)
 }
 
+impl ManagedSensor for Fake {
+    fn remove(&mut self, slot: u16) -> Result<(), ()> {
+        assert_eq!(slot, 0);
+        self.clear()
+    }
+
+    fn clear(&mut self) -> Result<(), ()> {
+        if self.cancelled { Err(()) } else { Ok(()) }
+    }
+}
+
+#[test]
+fn borrowed_sensor_forwards_enrollment_and_cancellation() -> TestResult {
+    let mut fs = Fs::new(RamStorage::new());
+    let mut sensor = Fake {
+        replies: [Reading::Inventory(0), Reading::Sample { remaining: 1 }].into(),
+        ..Fake::default()
+    };
+    let mut service = Service::new(&mut sensor);
+    let pending = service.begin_enrollment(&mut fs, HID, [7; 12], 0, 100)?;
+    assert_eq!(service.poll(&mut fs, HID, 1)?, None);
+    assert_eq!(
+        service.poll(&mut fs, HID, 2)?,
+        Some(Event::Sample { remaining: 1 })
+    );
+    service.cancel(HID, 3)?;
+    assert!(service.sensor.cancelled);
+    assert_eq!(
+        service.sensor.commands,
+        [Command::Inventory, Command::Capture { slot: 0, sample: 1 }]
+    );
+    assert_eq!(
+        service.remove(&mut fs, pending.id()),
+        Err(Error::Store(StoreError::Stale))
+    );
+    Ok(())
+}
+
+#[test]
+fn failed_erase_revokes_before_sensor_io_and_can_be_retried_by_id() -> TestResult {
+    let mut fs = Fs::new(RamStorage::new());
+    let (pending, receipt) = saved(&mut fs)?;
+    let id = *pending.id();
+    pending.publish(&mut fs, receipt).map_err(Error::Store)?;
+    let Some(Event::Matched(binding)) = attempt(&mut fs, HID, 1, Reading::Match(0))? else {
+        return Err(Error::Unexpected);
+    };
+    let mut fake = Fake {
+        cancelled: true,
+        ..Fake::default()
+    };
+    let mut service = Service::new(&mut fake);
+    assert_eq!(service.remove(&mut fs, &id), Err(Error::Sensor(())));
+    let mut fs = Fs::new(fs.into_storage());
+    assert_eq!(binding.check(&mut fs), Err(StoreError::Stale));
+    assert_eq!(configured(&mut fs), Ok(false));
+    service.sensor.cancelled = false;
+    service.remove(&mut fs, &id)?;
+    assert_eq!(
+        records::entry(&mut fs, 0)
+            .map_err(Error::Store)?
+            .map(|e| e.stage),
+        Some(records::Stage::Retired)
+    );
+    Ok(())
+}
+
+#[test]
+fn a_failed_physical_reset_keeps_bindings_isolated_across_reboot() -> TestResult {
+    let mut fs = Fs::new(RamStorage::new());
+    enrolled(&mut fs)?;
+    let mut fake = Fake {
+        cancelled: true,
+        ..Fake::default()
+    };
+    let mut service = Service::new(&mut fake);
+    assert_eq!(service.reset(&mut fs), Err(Error::Sensor(())));
+    let mut fs = Fs::new(fs.into_storage());
+    assert_eq!(configured(&mut fs), Err(StoreError::Isolated));
+    service.sensor.cancelled = false;
+    service.reset(&mut fs)?;
+    assert_eq!(configured(&mut fs), Err(StoreError::Isolated));
+    Ok(())
+}
+
 fn attempt<S: Storage>(
     fs: &mut Fs<S>,
     channel: Channel,
@@ -73,9 +158,10 @@ fn retries_survive_reboot_and_are_shared_but_not_consent() -> TestResult {
     );
     assert_eq!(
         service.poll(&mut fs, HID, 6)?,
-        Some(Event::Matched {
+        Some(Event::Matched(Reservation {
+            slot: 0,
             generation: NonZeroU32::MIN
-        })
+        }))
     );
     assert_eq!(retries(&mut fs), Ok(Some(8)));
     Ok(())
@@ -242,10 +328,11 @@ fn legacy_named_template_keeps_its_existing_budget() -> TestResult {
         Some(Event::NoMatch)
     );
     assert_eq!(retries(&mut fs), Ok(Some(1)));
-    let Some(Event::Matched { generation }) = attempt(&mut fs, HID, 8, Reading::Match(3))? else {
+    let Some(Event::Matched(binding)) = attempt(&mut fs, HID, 8, Reading::Match(3))? else {
         return Err(Error::Unexpected);
     };
-    assert_eq!(generation.get(), 7);
+    assert_eq!(binding.generation.get(), 7);
+    assert_eq!(binding.check(&mut fs), Ok(()));
     assert_eq!(retries(&mut fs), Ok(Some(8)));
     assert_eq!(
         records::read(&mut fs, FIRST + 3, &mut [0; 91]),

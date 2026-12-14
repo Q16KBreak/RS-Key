@@ -8,16 +8,12 @@ use core::num::NonZeroU32;
 use rsk_crypto::crc::crc32;
 use rsk_fs::{Fs, Storage};
 
-pub(super) const HEAD: u16 = 0xc200;
-pub(super) const RESET: u16 = 0xc201;
-pub(super) const FIRST: u16 = 0xc210;
-pub(super) const LEGACY_END: u16 = 0xc274;
-pub(super) const UV_STATE: u16 = 0x1092;
+pub(super) use rsk_fs::biometric::{FIRST, HEAD, LEGACY_END, RESET, UV_STATE};
 pub(super) const VERSION: u8 = 1;
-const NAME_MAX: usize = 64;
+pub const NAME_MAX: u8 = 64;
 const PREFIX: usize = 1 + 1 + 4 + 16 + 1;
 const CRC: usize = 4;
-const MAX_RECORD: usize = PREFIX + NAME_MAX + CRC;
+const MAX_RECORD: usize = PREFIX + NAME_MAX as usize + CRC;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum StoreError {
@@ -94,6 +90,10 @@ pub(super) fn provision<S: Storage>(fs: &mut Fs<S>) -> Result<()> {
     checked_write(fs, RESET, &mut [VERSION, 0, 0, 0, 0, 0])
 }
 
+pub(super) fn latch_reset<S: Storage>(fs: &mut Fs<S>) -> Result<()> {
+    checked_write(fs, RESET, &mut [VERSION, 1, 0, 0, 0, 0])
+}
+
 pub(super) fn write_head<S: Storage>(
     fs: &mut Fs<S>,
     generation: u32,
@@ -125,8 +125,15 @@ pub(super) struct Entry {
 }
 
 pub(super) fn entry<S: Storage>(fs: &mut Fs<S>, slot: u16) -> Result<Option<Entry>> {
-    let mut bytes = [0; MAX_RECORD];
-    let Some(record) = read(fs, FIRST + slot, &mut bytes)? else {
+    named_entry(fs, slot, &mut [0; MAX_RECORD]).map(|entry| entry.map(|(e, _)| e))
+}
+
+pub(super) fn named_entry<'a, S: Storage>(
+    fs: &mut Fs<S>,
+    slot: u16,
+    bytes: &'a mut [u8],
+) -> Result<Option<(Entry, &'a str)>> {
+    let Some(record) = read(fs, FIRST + slot, bytes)? else {
         return Ok(None);
     };
     let [tag, a, b, c, d, rest @ ..] = payload(record)? else {
@@ -144,14 +151,51 @@ pub(super) fn entry<S: Storage>(fs: &mut Fs<S>, slot: u16) -> Result<Option<Entr
         NonZeroU32::new(u32::from_le_bytes([*a, *b, *c, *d])).ok_or(StoreError::Corrupt)?;
     let (id, tail) = rest.split_first_chunk::<16>().ok_or(StoreError::Corrupt)?;
     let (length, name) = tail.split_first().ok_or(StoreError::Corrupt)?;
-    if usize::from(*length) != name.len() || core::str::from_utf8(name).is_err() {
+    if usize::from(*length) != name.len() || *length > NAME_MAX {
         return Err(StoreError::Corrupt);
     }
-    Ok(Some(Entry {
-        stage,
-        generation,
-        id: *id,
-    }))
+    Ok(Some((
+        Entry {
+            stage,
+            generation,
+            id: *id,
+        },
+        core::str::from_utf8(name).map_err(|_| StoreError::Corrupt)?,
+    )))
+}
+
+pub(super) fn visit<S: Storage>(
+    fs: &mut Fs<S>,
+    slot: u16,
+    visit: impl FnOnce(&[u8; 16], &str),
+) -> Result<()> {
+    let mut bytes = [0; MAX_RECORD];
+    let (entry, name) = named_entry(fs, slot, &mut bytes)?.ok_or(StoreError::Stale)?;
+    if entry.stage != Stage::Authorized {
+        return Err(StoreError::Stale);
+    }
+    visit(&entry.id, name);
+    Ok(())
+}
+
+pub(super) fn rename<S: Storage>(fs: &mut Fs<S>, slot: u16, name: &str) -> Result<()> {
+    let mut bytes = [0; MAX_RECORD];
+    let (entry, _) = named_entry(fs, slot, &mut bytes)?.ok_or(StoreError::Stale)?;
+    if entry.stage != Stage::Authorized {
+        return Err(StoreError::Stale);
+    }
+    *bytes.get_mut(PREFIX - 1).ok_or(StoreError::Corrupt)? =
+        u8::try_from(name.len()).map_err(|_| StoreError::Full)?;
+    let end = PREFIX + name.len();
+    bytes
+        .get_mut(PREFIX..end)
+        .ok_or(StoreError::Full)?
+        .copy_from_slice(name.as_bytes());
+    checked_write(
+        fs,
+        FIRST + slot,
+        bytes.get_mut(..end + CRC).ok_or(StoreError::Full)?,
+    )
 }
 
 /// New entries are unnamed. Never rewrite a legacy name to change the stage.

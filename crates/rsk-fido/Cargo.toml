@@ -22,6 +22,8 @@ ed25519-dalek = { workspace = true }
 rsk-ec = { workspace = true }
 rsk-crypto = { workspace = true }
 rsk-fs = { workspace = true }
+# Optional worker-owned enrollment and matching service, not a module driver.
+rsk-bio = { path = "../rsk-bio", optional = true }
 rsk-led = { workspace = true }
 rsk-devconf = { workspace = true }
 rsk-phy = { workspace = true }
@@ -32,6 +34,8 @@ rsk-secret = { workspace = true }
 zeroize = { workspace = true }
 
 [dev-dependencies]
+# Exercise the reader in unit tests without enabling it in default firmware.
+rsk-bio = { path = "../rsk-bio" }
 minicbor = { workspace = true }
 rsk-fs = { workspace = true, features = ["test-util"] }
 # `rsk_devconf::raw` — the EF_DEV_CONF fid and tag vocabulary, so the fault tests
@@ -40,6 +44,7 @@ rsk-fs = { workspace = true, features = ["test-util"] }
 rsk-devconf = { workspace = true, features = ["test-util"] }
 
 [features]
+biometrics = ["dep:rsk-bio"]
 # `FidoState::establish_mse_for_test`, for the fuzz targets that start past the
 # MSE handshake. Never in the firmware: it installs a channel key.
 test-util = []
