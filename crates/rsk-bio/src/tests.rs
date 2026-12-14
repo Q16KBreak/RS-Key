@@ -22,7 +22,9 @@ struct Fake {
 
 impl Sensor for Fake {
     type Error = ();
-    const SAMPLES: u8 = 2;
+    fn samples(&self) -> u8 {
+        2
+    }
     fn start(&mut self, command: Command, _now_ms: u64, _deadline_ms: u64) -> Result<(), ()> {
         self.commands.push(command);
         Ok(())

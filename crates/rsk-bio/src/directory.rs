@@ -5,7 +5,7 @@
 //! Abandoned saves stay unbound. A missing binding cannot heal by reappearing.
 
 use crate::records::{self, Entry, Result, Stage, StoreError, UV_STATE};
-use crate::{MAX_TEMPLATES, Reservation};
+use crate::{Error, MAX_TEMPLATES, ManagedSensor, Reservation, Service};
 use core::num::NonZeroU32;
 use rsk_fs::{Fs, Storage};
 
@@ -96,10 +96,98 @@ impl Directory {
         }
         Ok(entry)
     }
+
+    fn find(&self, id: &[u8], deleting: bool) -> Result<u16> {
+        (0..MAX_TEMPLATES)
+            .zip(&self.entries)
+            .find_map(|(slot, entry)| {
+                let entry = entry.as_ref()?;
+                (entry.id == id
+                    && (entry.stage == Stage::Authorized
+                        || deleting && entry.stage == Stage::Deleting))
+                    .then_some(slot)
+            })
+            .ok_or(StoreError::Stale)
+    }
+}
+
+/// Stream names one at a time rather than reserve space for every UTF-8 name.
+pub struct Templates(u16);
+
+impl Templates {
+    pub fn load<S: Storage>(fs: &mut Fs<S>) -> Result<Self> {
+        Ok(Self(Directory::load(fs)?.authorized))
+    }
+
+    pub fn count(&self) -> u32 {
+        self.0.count_ones()
+    }
+
+    pub fn visit<S: Storage>(
+        &self,
+        fs: &mut Fs<S>,
+        mut emit: impl FnMut(&[u8; 16], &str),
+    ) -> Result<()> {
+        for slot in 0..MAX_TEMPLATES {
+            if self.0 & (1 << slot) != 0 {
+                records::visit(fs, slot, &mut emit)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+pub fn rename<S: Storage>(fs: &mut Fs<S>, id: &[u8], name: &str) -> Result<()> {
+    let slot = Directory::load(fs)?.find(id, false)?;
+    records::rename(fs, slot, name)
+}
+
+impl<T: ManagedSensor + ?Sized> Service<&mut T> {
+    pub fn remove<S: Storage>(
+        &mut self,
+        fs: &mut Fs<S>,
+        id: &[u8],
+    ) -> core::result::Result<(), Error<T::Error>> {
+        let sensor = self.idle().ok_or(Error::Busy)?;
+        let slot = Directory::load(fs)
+            .and_then(|dir| dir.find(id, true))
+            .map_err(Error::Store)?;
+        // Revoke before sending the destructive command. The same ID can
+        // finish a torn deletion, but the slot cannot authorize a match.
+        records::transition(fs, slot, Stage::Deleting).map_err(Error::Store)?;
+        sensor.remove(slot).map_err(Error::Sensor)?;
+        records::transition(fs, slot, Stage::Retired).map_err(Error::Store)
+    }
+
+    /// FIDO sweeps the marker and directory only after the module confirms.
+    pub fn reset<S: Storage>(
+        &mut self,
+        fs: &mut Fs<S>,
+    ) -> core::result::Result<(), Error<T::Error>> {
+        let sensor = self.idle().ok_or(Error::Busy)?;
+        records::latch_reset(fs).map_err(Error::Store)?;
+        sensor.clear().map_err(Error::Sensor)
+    }
 }
 
 pub fn configured<S: Storage>(fs: &mut Fs<S>) -> Result<bool> {
     Ok(Directory::load(fs)?.authorized != 0)
+}
+
+impl Reservation {
+    /// Revalidate a token's binding in flash without repeating the UART scan.
+    pub fn check<S: Storage>(self, fs: &mut Fs<S>) -> Result<()> {
+        if records::head(fs)? != Some(self.generation)
+            || !records::entry(fs, self.slot)?.is_some_and(|e| e.stage == Stage::Authorized)
+        {
+            return Err(StoreError::Stale);
+        }
+        match retries(fs)? {
+            Some(0) => Err(StoreError::Blocked),
+            None => Err(StoreError::Corrupt),
+            Some(_) => Ok(()),
+        }
+    }
 }
 
 pub(super) fn reserve<S: Storage>(

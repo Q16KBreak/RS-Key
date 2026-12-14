@@ -202,7 +202,7 @@ the worker runs a scrubbed reboot.
 tests. The diagram and its dependency counts are checked against the
 workspace manifests.
 
-![Crate dependency layers: 34 crates in 10 tiers, from the 3 device binaries at the top, down through the 8 applets, to the 1 secrets crate at the bottom. All 136 in-workspace dependencies point strictly downward, and applet-to-applet edges number 0.](images/crate-graph.svg)
+![Crate dependency layers: 34 crates in 10 tiers, from the 3 device binaries at the top, down through the 8 applets, to the 1 secrets crate at the bottom. All 137 in-workspace dependencies point strictly downward, and applet-to-applet edges number 0.](images/crate-graph.svg)
 
 | Crate | Role |
 |---|---|

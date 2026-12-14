@@ -22,7 +22,7 @@ pub struct Receipt(Reservation);
 pub enum Event {
     Sample { remaining: u8 },
     Stored(Receipt),
-    Matched { generation: core::num::NonZeroU32 },
+    Matched(Reservation),
     NoMatch,
 }
 
@@ -99,8 +99,9 @@ impl<S: Sensor> Service<S> {
             Observation::Sample { remaining } => Some(Event::Sample { remaining }),
             Observation::Stored(reservation) => Some(Event::Stored(Receipt(reservation))),
             Observation::Candidate { slot, generation } => {
-                directory::accept(fs, Reservation { slot, generation }).map_err(Error::Store)?;
-                Some(Event::Matched { generation })
+                let binding = Reservation { slot, generation };
+                directory::accept(fs, binding).map_err(Error::Store)?;
+                Some(Event::Matched(binding))
             }
             Observation::NoMatch => Some(Event::NoMatch),
         })

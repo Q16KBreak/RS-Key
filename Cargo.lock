@@ -2111,6 +2111,7 @@ dependencies = [
  "p256",
  "p384",
  "p521",
+ "rsk-bio",
  "rsk-crypto",
  "rsk-devconf",
  "rsk-ec",

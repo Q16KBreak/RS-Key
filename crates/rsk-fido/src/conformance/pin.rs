@@ -473,6 +473,7 @@ fn makecred_passkey_after_setpin_perms_token() {
         r.status, CTAP2_OK,
         "getPinUvAuthTokenUsingPinWithPermissions"
     );
+    assert!(!a.state.user_present(), "a host PIN is not a touch");
     let token = pc.decrypt_token(&r.body);
 
     // Step 6/7: create another passkey, PIN-gated, token bound to its RP. Must succeed.

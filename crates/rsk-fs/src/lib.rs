@@ -10,6 +10,15 @@
 //! ranges and access control, so `Fs` is a plain typed KV store.
 
 pub mod counter;
+/// Reserved v1 records. The FIDO reset sweep owns them even in an image
+/// without a sensor; the biometric service owns their contents.
+pub mod biometric {
+    pub const HEAD: u16 = 0xc200;
+    pub const RESET: u16 = 0xc201;
+    pub const FIRST: u16 = 0xc210;
+    pub const LEGACY_END: u16 = 0xc274;
+    pub const UV_STATE: u16 = 0x1092;
+}
 pub mod fs;
 // The power-cut oracle. Its rules are `no_std` so `cargo kani` can prove them;
 // the driver that runs them against a real `Fs` needs a heap and is behind

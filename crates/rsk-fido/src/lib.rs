@@ -23,6 +23,8 @@ pub mod credential;
 pub mod credmgmt;
 pub mod ec;
 pub mod error;
+#[cfg(any(test, feature = "biometrics"))]
+pub mod fingerprint;
 pub mod getassertion;
 pub mod getinfo;
 pub mod hmacsecret;
@@ -161,7 +163,8 @@ pub fn process_cbor<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>, data: &[u8], out: &
             | consts::CTAP_CONFIG
             | consts::CTAP_CREDENTIAL_MGMT
             | consts::CTAP_VENDOR
-    ) || (cmd == consts::CTAP_LARGE_BLOBS && !consts::LARGE_BLOB_EXT))
+    ) || (cmd == consts::CTAP_LARGE_BLOBS && !consts::LARGE_BLOB_EXT)
+        || (cmd == consts::CTAP_BIO_ENROLLMENT && ctx.state.has_reader()))
         && let Err(e) = cbordec::one_cbor_item(params)
     {
         out[0] = e.as_u8();
@@ -184,7 +187,7 @@ pub fn process_cbor<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>, data: &[u8], out: &
                 policy.complexity,
                 ctx.fs.has_data(consts::EF_EA_ENABLED),
                 config::always_uv_enabled(ctx.fs),
-                ctx.presence.uv_available(),
+                getinfo::Verification::read(ctx)?,
                 remaining_rk,
                 enc_id.as_ref(),
                 enc_css.as_ref(),
@@ -195,6 +198,10 @@ pub fn process_cbor<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>, data: &[u8], out: &
         consts::CTAP_GET_ASSERTION => getassertion::get_assertion(ctx, params, &mut out[1..]),
         consts::CTAP_GET_NEXT_ASSERTION => getassertion::get_next_assertion(ctx, &mut out[1..]),
         consts::CTAP_CLIENT_PIN => clientpin::client_pin(ctx, params, &mut out[1..]),
+        #[cfg(any(test, feature = "biometrics"))]
+        consts::CTAP_BIO_ENROLLMENT if ctx.state.has_reader() => {
+            fingerprint::enroll(ctx, params, &mut out[1..])
+        }
         consts::CTAP_RESET => reset::reset(ctx),
         consts::CTAP_SELECTION => selection::selection(ctx),
         consts::CTAP_CONFIG => config::authenticator_config(ctx, params, &mut out[1..]),

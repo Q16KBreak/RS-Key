@@ -27,6 +27,7 @@ pub const CTAP_GET_INFO: u8 = 0x04;
 pub const CTAP_CLIENT_PIN: u8 = 0x06;
 pub const CTAP_RESET: u8 = 0x07;
 pub const CTAP_GET_NEXT_ASSERTION: u8 = 0x08;
+pub const CTAP_BIO_ENROLLMENT: u8 = 0x09;
 pub const CTAP_CREDENTIAL_MGMT: u8 = 0x0A;
 pub const CTAP_SELECTION: u8 = 0x0B;
 pub const CTAP_LARGE_BLOBS: u8 = 0x0C;

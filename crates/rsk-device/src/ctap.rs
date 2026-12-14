@@ -119,7 +119,7 @@ impl<'a, S: Storage, R: rsk_sdk::Rng + 'static, VP: rsk_vendor::Platform>
         // borrowed now rather than owned, so it has to be cleared here instead of by
         // its own construction. Its `Drop` zeroizes whatever the last one held.
         let mut st = fido_state.borrow_mut();
-        *st = rsk_fido::FidoState::new();
+        st.restart();
         // Restore the clientPIN soft lock if the last boot was a warm reset: the
         // canary survives `sys_reset` but not a real power cycle, which is the
         // distinction CTAP 2.1 §6.5.5.6 draws. The same canary reports the warm

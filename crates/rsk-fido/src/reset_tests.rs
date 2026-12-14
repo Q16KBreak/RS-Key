@@ -597,11 +597,7 @@ fn a_truncated_enumeration_fails_the_sweep_instead_of_reading_it_as_clear() {
     );
 }
 
-/// `RESET_MAX_DELETES` is written as `4 * MAX_RESIDENT_CREDENTIALS + 15`, and the
-/// 15 is a hand-count of `is_fido_fid`'s fixed arm. Count the predicate instead of
-/// trusting it: add a record there and the bound silently stops covering the
-/// applet, whose failure mode is a reset that gives up on a FULL device — the one
-/// place a stale constant costs the most.
+/// Count the predicate independently: a stale bound stops a reset on a full device.
 #[test]
 fn reset_bound_is_exactly_the_fid_space() {
     let live = (0..=u16::MAX).filter(|&fid| is_fido_fid(fid)).count();

@@ -10,7 +10,9 @@ use rsk_fpm583f::{ENROLL_SAMPLES, Slot};
 
 impl<U: SwitchedUart> Sensor for Module<U> {
     type Error = Failure;
-    const SAMPLES: u8 = ENROLL_SAMPLES;
+    fn samples(&self) -> u8 {
+        ENROLL_SAMPLES
+    }
 
     fn start(&mut self, command: Command, now_ms: u64, deadline_ms: u64) -> Result<(), Failure> {
         let operation = match command {

@@ -513,6 +513,7 @@ run "rustdoc (fuzz)"           env RUSTDOCFLAGS="-D warnings" cargo doc --manife
 run_tests "test (host)"              cargo test --workspace --exclude firmware --exclude firmware-ns --exclude rsk-wipe --target "$HOST"
 # The PQC-advertisement opt-in changes the getInfo shape — test both forms.
 run_tests "test (advertise-pqc)"     cargo test -p rsk-fido --features advertise-pqc --target "$HOST" getinfo
+run_tests "test (biometrics)"       cargo test -p rsk-fido --features biometrics --target "$HOST" conformance::fingerprint
 # fido-conformance suppresses the default EdDSA (-8) advertisement (the
 # shipping/default build advertises -8; this drops it for the tool) and implies
 # `strict-up`, which drops the U2F don't-enforce control byte. Run the WHOLE suite,

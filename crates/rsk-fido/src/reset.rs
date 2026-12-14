@@ -18,10 +18,11 @@ use crate::error::{CtapError, CtapResult};
 use crate::journal;
 use crate::seed::ensure_seed;
 use crate::{Ctx, Rng};
+use rsk_fs::biometric::{FIRST, HEAD, LEGACY_END, RESET, UV_STATE};
 
-/// Progress backstop for one [`sweep`] phase: the FIDO predicate spans four
-/// 256-slot ranges and 15 fixed records, so a converging sweep cannot exceed this.
-const RESET_MAX_DELETES: u32 = 4 * MAX_RESIDENT_CREDENTIALS as u32 + 15;
+/// Four credential ranges, legacy template slots and the fixed records.
+const RESET_MAX_DELETES: u32 =
+    4 * MAX_RESIDENT_CREDENTIALS as u32 + (LEGACY_END - FIRST) as u32 + 18;
 
 /// Fids one [`sweep`] pass collects before deleting them. Named because the wrap
 /// to a second pass is a code path, and the test that crosses it has to size its
@@ -122,6 +123,10 @@ fn wipe<S: Storage, R: Rng>(
     // still owes the platform a new tag (CTAP 2.3 §6.6). Not the wipe's result — one
     // that completes drops this record anyway, and `ensure_seed` mints the one to keep.
     let _renewed = crate::credential::renew_store_state(ctx.fs, ctx.rng);
+    #[cfg(any(test, feature = "biometrics"))]
+    if let Some(reader) = &mut ctx.state.fingerprint {
+        reader.reset(ctx.fs)?;
+    }
     // Covers the seed fids too, so a refused seed removal stops the wipe HERE,
     // before the gate phase could drop `EF_BACKUP_SEALED` over a seed still live.
     orphaned |= sweep(ctx, |fid| is_fido_fid(fid) && !is_fido_gate_fid(fid))?;
@@ -283,6 +288,8 @@ fn is_fido_fid(fid: u16) -> bool {
         || fid == EF_PAUTHTOKEN.get()
         || fid == EF_COUNTER.get()
         || fid == EF_CRED_CTR.get()
+        || matches!(fid, HEAD | RESET | UV_STATE)
+        || (FIRST..LEGACY_END).contains(&fid)
         || matches!(
             fid,
             EF_BACKUP_SEALED

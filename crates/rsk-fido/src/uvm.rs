@@ -7,6 +7,8 @@ use minicbor::Encoder;
 use minicbor::encode::{Error, Write};
 
 const USER_VERIFY_PRESENCE_INTERNAL: u32 = 0x0001;
+#[cfg(any(test, feature = "biometrics"))]
+const USER_VERIFY_FINGERPRINT_INTERNAL: u32 = 0x0002;
 const USER_VERIFY_PASSCODE_INTERNAL: u32 = 0x0004;
 const USER_VERIFY_NONE: u32 = 0x0200;
 const USER_VERIFY_PASSCODE_EXTERNAL: u32 = 0x0800;
@@ -18,6 +20,17 @@ pub(crate) enum Method {
     None,
     PasscodeExternal,
     PasscodeInternal,
+    #[cfg(any(test, feature = "biometrics"))]
+    Fingerprint(rsk_bio::Reservation),
+}
+
+impl Method {
+    pub(crate) fn is_fingerprint(self) -> bool {
+        #[cfg(any(test, feature = "biometrics"))]
+        return matches!(self, Self::Fingerprint(_));
+        #[cfg(not(any(test, feature = "biometrics")))]
+        false
+    }
 }
 
 pub(crate) fn write<W: Write>(
@@ -38,6 +51,8 @@ pub(crate) fn write<W: Write>(
         entry(enc, USER_VERIFY_PRESENCE_INTERNAL)?;
     }
     match method {
+        #[cfg(any(test, feature = "biometrics"))]
+        Method::Fingerprint(_) => entry(enc, USER_VERIFY_FINGERPRINT_INTERNAL)?,
         Method::PasscodeExternal => entry(enc, USER_VERIFY_PASSCODE_EXTERNAL)?,
         Method::PasscodeInternal => entry(enc, USER_VERIFY_PASSCODE_INTERNAL)?,
         Method::None if !up => entry(enc, USER_VERIFY_NONE)?,

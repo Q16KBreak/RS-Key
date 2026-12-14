@@ -150,9 +150,10 @@ fn enroll_and_match_twice_through_the_uart_adapter() -> Result<(), crate::Error<
         service.verify(HID, now, 5000)?;
         assert_eq!(
             run(&mut service, &mut fs, &mut now)?,
-            Event::Matched {
+            Event::Matched(crate::Reservation {
+                slot: 0,
                 generation: NonZeroU32::MIN
-            }
+            })
         );
         // One preflight scan, then held, released, start, result. No scan after the match.
         assert_eq!(

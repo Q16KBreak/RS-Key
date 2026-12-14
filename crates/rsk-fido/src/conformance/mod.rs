@@ -25,6 +25,8 @@ mod credmgmt;
 mod credprotect;
 mod errors;
 mod extensions;
+#[cfg(any(test, feature = "biometrics"))]
+mod fingerprint;
 mod getassertion;
 mod getinfo;
 mod hmac;
