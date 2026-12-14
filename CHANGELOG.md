@@ -74,7 +74,7 @@ tag: the USB `bcdDevice` build counter (bumped on every behavior change), and
   `pinComplexityPolicy` (`0x1B`) answers `true`, and it takes precedence over the
   `strong-pin` shape rule when both features are on. The default build is
   unchanged. **bcdDevice → 0x0BF7.**
-- [FPM583F build history](docs/fpm583f/history.md): Fingerprint indicators. **bcdDevice → 0x0C06.**
+- [FPM583F build history](docs/fpm583f/history.md): Windows fingerprint registration. **bcdDevice → 0x0C07.**
 
 ## [0.5.0] - 2026-12-03
 

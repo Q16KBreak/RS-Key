@@ -3,6 +3,10 @@
 
 # FPM583F build history
 
+- **Windows fingerprint registration.** Accept the combined passkey and
+  large-blob permissions requested by Windows (`0x13`) instead of rejecting
+  the request before the reader lights up. Keep subsequent blob writes bound
+  to the original channel and enrolled template. **bcdDevice → 0x0C07.**
 - **Fingerprint indicators.** On `fingerprint-fpm583f` builds the board LED
   stays off. The reader shows solid blue when ready for a finger, then green
   for one second on success or red for one second on failure. The result

@@ -38,7 +38,7 @@ use crate::cose::cose_key_ecdh;
 use crate::error::{CtapError, CtapResult};
 use crate::journal;
 use crate::seed::{clear_ppuat, ensure_ppuat, migrate_keydev_pin};
-use crate::state::{PERM_ACFG, PERM_BE, PERM_GA, PERM_MC, PERM_PCMR};
+use crate::state::{PERM_ACFG, PERM_BE, PERM_GA, PERM_LBW, PERM_MC, PERM_PCMR};
 use crate::{Ctx, PinEntry, Rng, UserPresence};
 
 pub(crate) const PIN_FILE_LEN: usize = 35; // retries(1) + len(1) + format(1) + verifier(32)
@@ -539,9 +539,21 @@ fn get_uv_token<S: Storage, R: Rng>(
     // `builtin_uv` re-checks readiness for its other caller (makeCredential /
     // getAssertion), which reaches it without passing through here.
     builtin_uv_ready(ctx)?;
-    let other_permissions = req.permissions & !u64::from(PERM_MC) & !u64::from(PERM_GA);
-    if ctx.state.has_reader() && (other_permissions != 0 || req.rp_id.is_none()) {
-        return Err(CtapError::UnauthorizedPermission);
+    if ctx.state.has_reader() {
+        // Windows requests mc | ga | lbw even for a plain registration. Only
+        // allow lbw alongside a passkey permission when largeBlobs is offered.
+        let passkey = PERM_MC | PERM_GA;
+        let allowed = if crate::consts::LARGE_BLOB_EXT {
+            passkey
+        } else {
+            passkey | PERM_LBW
+        };
+        if permissions & passkey == 0
+            || req.permissions & !u64::from(allowed) != 0
+            || req.rp_id.is_none_or(str::is_empty)
+        {
+            return Err(CtapError::UnauthorizedPermission);
+        }
     }
     consent_for_permissions(ctx, permissions)?;
     let method = ceremony_uv(ctx)?.method;
@@ -588,12 +600,7 @@ impl UvOutcome {
     pub fn token<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>) -> Result<Self, CtapError> {
         let method = ctx.state.paut.uv_method;
         #[cfg(any(test, feature = "biometrics"))]
-        if let crate::uvm::Method::Fingerprint(binding) = method {
-            crate::fingerprint::live_pin(ctx)?;
-            binding
-                .check(ctx.fs)
-                .map_err(crate::fingerprint::store_error)?;
-        }
+        crate::fingerprint::check_token_binding(ctx)?;
         Ok(Self {
             uv: true,
             up_collected: method.is_fingerprint() && ctx.state.user_present(),

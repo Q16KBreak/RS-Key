@@ -531,7 +531,11 @@ can cancel that enrollment. No vendor sensor commands are exposed.
 With an enrolled finger, use `uv:true` or request an RP-bound `mc`/`ga` token
 through clientPIN `0x06`. One fresh match can supply presence for that ceremony;
 it does not replace the display's RP confirmation. The token cannot authorize
-enrollment, move between channels, or be reused after the presence test.
+enrollment or move between channels. When `largeBlobs` is advertised, a client
+may also request `lbw` alongside `mc` or `ga` (Windows requests `0x13`). After
+presence, only the requested `lbw` permission survives, not UP or UV. Each
+write to the shared blob array still requires the original channel, a valid
+fragment MAC and a live template binding. `lbw` alone is not a fingerprint grant.
 ClientPIN `0x07` reports the shared biometric retry budget. A successful
 host PIN verification can unblock it. With no reader attached the original
 button and PIN-pad protocols are unchanged.

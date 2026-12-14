@@ -13,6 +13,7 @@ import socket
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
+from hashlib import sha256
 from queue import Queue
 from threading import Event, Thread
 
@@ -183,6 +184,47 @@ def passkey(device, touch):
         print(f"Login {login}: fresh touch, UP + UV, signature verified, counter={counter}")
 
 
+def windows_permissions(device, other, ccid, touch):
+    ctap = Ctap2(device)
+    pin = ClientPin(ctap)
+    p = ClientPin.PERMISSION
+    # Windows asks for all three permissions before makeCredential, even if
+    # the site never writes a large blob.
+    perms = p.MAKE_CREDENTIAL | p.GET_ASSERTION | p.LARGE_BLOB_WRITE
+    before = pin.get_uv_retries()
+    for bits, site in ((perms, None), (p.LARGE_BLOB_WRITE, RP), (perms | p.CREDENTIAL_MGMT, RP)):
+        with refused(CtapError.ERR.UNAUTHORIZED_PERMISSION):
+            pin.get_uv_token(bits, site)
+    assert pin.get_uv_retries() == before
+    token = touch("identify", lambda: pin.get_uv_token(perms, RP))
+    challenge = os.urandom(32)
+
+    def register(site):
+        return ctap.make_credential(
+            challenge, {"id": site, "name": "Example"}, {"id": b"windows", "name": "Test"},
+            [{"type": "public-key", "alg": -7}], options={"rk": True},
+            pin_uv_protocol=pin.protocol.VERSION, pin_uv_param=pin.protocol.authenticate(token, challenge),
+        )
+
+    with refused(CtapError.ERR.PIN_AUTH_INVALID):
+        register("another.example.com")
+    auth = register(RP).auth_data
+    assert auth.is_user_verified() and auth.is_user_present()
+    with refused(CtapError.ERR.PIN_AUTH_INVALID):
+        register(RP)
+
+    # After UP only authenticated large-blob writes on the issuing channel remain.
+    data = b"\x80" + sha256(b"\x80").digest()[:16]
+    message = b"\xff" * 32 + b"\x0c" + bytes(5) + sha256(data).digest()
+    write = dict(offset=0, set=data, length=len(data), pin_uv_protocol=pin.protocol.VERSION,
+                 pin_uv_param=pin.protocol.authenticate(token, message))
+    for outsider in (other, ccid):
+        with refused(CtapError.ERR.PIN_AUTH_INVALID):
+            Ctap2(outsider).large_blobs(**write)
+    ctap.large_blobs(**write)
+    print("Windows 0x13: RP-bound registration; only same-channel largeBlobWrite survives UP")
+
+
 def mismatch(device, ccid, touch):
     pin = ClientPin(Ctap2(device))
     card = ClientPin(Ctap2(ccid))
@@ -254,6 +296,7 @@ def main():
     with emulator(parser.parse_args().emulator) as (device, other, ccid, touch):
         template = enroll(device, other, touch)
         passkey(device, touch)
+        windows_permissions(device, other, ccid, touch)
         mismatch(device, ccid, touch)
         consent(device, other, ccid, touch)
         remove_and_reset(device, other, touch, template)

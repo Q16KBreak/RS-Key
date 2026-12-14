@@ -3,9 +3,9 @@
 
 use super::{Authr, assert_ok, field_at, pin_auth};
 use crate::CtapError;
-use crate::consts::{CTAP_BIO_ENROLLMENT, PUAT_MAX_USAGE_PERIOD_MS};
+use crate::consts::{CTAP_BIO_ENROLLMENT, CTAP_CLIENT_PIN, PUAT_MAX_USAGE_PERIOD_MS};
 use crate::fingerprint::{Interaction, Reader};
-use crate::state::{PERM_BE, PERM_MC};
+use crate::state::{PERM_BE, PERM_CM, PERM_GA, PERM_LBW, PERM_MC};
 use core::cell::Cell;
 use rsk_bio::{Command, ManagedSensor, Reading, Sensor};
 
@@ -235,6 +235,103 @@ fn verification_signals_the_outcome_of_each_attempt() {
         assert_eq!(result.is_ok(), success);
         assert_eq!(clock.feedback.get(), Some(success));
     }
+}
+
+fn uv_request(permissions: u64, rp: Option<&str>) -> Vec<u8> {
+    let (x, y) = rsk_crypto::pinproto::public_xy(&[7; 32]).unwrap();
+    let mut buf = [0; 128];
+    let mut enc = minicbor::Encoder::new(minicbor::encode::write::Cursor::new(&mut buf[..]));
+    enc.map(if rp.is_some() { 5 } else { 4 }).unwrap();
+    enc.u8(1).unwrap().u8(2).unwrap();
+    enc.u8(2).unwrap().u8(6).unwrap();
+    enc.u8(3).unwrap();
+    crate::cose::cose_key_ecdh(&mut enc, &x, &y).unwrap();
+    enc.u8(9).unwrap().u64(permissions).unwrap();
+    if let Some(site) = rp {
+        enc.u8(10).unwrap().str(site).unwrap();
+    }
+    let n = enc.writer().position();
+    buf[..n].to_vec()
+}
+
+#[test]
+fn windows_uv_permissions_require_a_passkey_site_and_advertised_blob_support() {
+    let (mut a, clock) = device();
+    let next = begin(&mut a);
+    clock.now.set(2000);
+    assert_ok(&a.send(CTAP_BIO_ENROLLMENT, &next));
+    clock.feedback.set(None);
+    let rp = Some("example.com");
+    let windows = u64::from(PERM_MC | PERM_GA | PERM_LBW);
+    for (bits, site) in [
+        (windows, None),
+        (windows, Some("")),
+        (u64::from(PERM_LBW), rp),
+        (windows | u64::from(PERM_CM), rp),
+        (windows | 0x100, rp),
+    ] {
+        let result = a.send(CTAP_CLIENT_PIN, &uv_request(bits, site));
+        assert_eq!(result.status, CtapError::UnauthorizedPermission.as_u8());
+        assert_eq!(clock.feedback.get(), None);
+    }
+    clock.now.set(a.clock + 1000);
+    let result = a.send(CTAP_CLIENT_PIN, &uv_request(windows, rp));
+    if crate::consts::LARGE_BLOB_EXT {
+        assert_eq!(result.status, CtapError::UnauthorizedPermission.as_u8());
+        assert_eq!(clock.feedback.get(), None);
+    } else {
+        assert_ok(&result);
+        assert_eq!(clock.feedback.get(), Some(true));
+        assert_eq!(a.state.paut.permissions, 0x13);
+        assert!(a.state.paut.has_rp_id);
+        assert_eq!(a.state.paut.rp_id_hash, rsk_crypto::sha256(b"example.com"));
+    }
+}
+
+#[cfg(not(feature = "largeblob-ext"))]
+#[test]
+fn retained_blob_writes_still_need_the_issuing_channel_and_a_live_binding() {
+    use super::stateful::{lb_param, lb_set};
+    use crate::consts::{CTAP_LARGE_BLOBS, EF_LARGEBLOB, LARGEBLOB_INITIAL};
+
+    let (mut a, clock) = device();
+    let next = begin(&mut a);
+    clock.now.set(2000);
+    assert_ok(&a.send(CTAP_BIO_ENROLLMENT, &next));
+    clock.now.set(3000);
+    let req = uv_request(u64::from(PERM_GA | PERM_LBW), Some("example.com"));
+    assert_ok(&a.send(CTAP_CLIENT_PIN, &req));
+    a.state.consume_after_user_presence();
+    assert!(!a.state.user_present() && !a.state.user_verified());
+    assert_eq!(a.state.paut.permissions, PERM_LBW);
+
+    let data = [0x81, 0xa0];
+    let mac = lb_param(&a.state.paut.token, 0, &data);
+    let start = lb_set(&data, 0, Some(18), &mac);
+    let digest = &rsk_crypto::sha256(&data)[..16];
+    let end = lb_set(digest, 2, None, &lb_param(&a.state.paut.token, 2, digest));
+    let owner = a.state.channel;
+    a.state.channel = 0;
+    assert_eq!(
+        a.send(CTAP_LARGE_BLOBS, &start).status,
+        CtapError::PinAuthInvalid.as_u8()
+    );
+    a.state.channel = owner;
+    super::assert_ok_empty(&a.send(CTAP_LARGE_BLOBS, &start));
+    // A reset in progress isolates the directory before its records disappear.
+    a.state
+        .fingerprint
+        .as_mut()
+        .unwrap()
+        .reset(&mut a.fs)
+        .unwrap();
+    assert_eq!(
+        a.send(CTAP_LARGE_BLOBS, &end).status,
+        CtapError::IntegrityFailure.as_u8()
+    );
+    let mut stored = [0; 18];
+    let n = a.fs.read(EF_LARGEBLOB, &mut stored).unwrap();
+    assert_eq!(&stored[..n], &LARGEBLOB_INITIAL);
 }
 
 #[test]

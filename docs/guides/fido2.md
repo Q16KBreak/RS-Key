@@ -6,6 +6,10 @@ a finger. Lift and press again for each sample. Keep the PIN: it authorizes
 template management and restores the biometric retry budget. A sign-in
 cannot authorize adding a finger. Each new sign-in needs a fresh touch.
 
+Windows can request permission to write the key's shared large-blob array
+when registering or using a passkey. The reader accepts this combined request
+for a specific site, but a fingerprint cannot grant standalone write access.
+
 With `fingerprint-fpm583f` the board status LED stays off. On readers with
 RGB control, lift your finger and wait for solid blue before pressing. Follow
 the client's prompts for each enrollment sample. The reader shows green for

@@ -83,7 +83,7 @@ fn ga() -> Vec<u8> {
 /// A largeBlobs `set` fragment. `length` is sent only for the opening one, as
 /// §6.10.2 requires (it is the total array size, not this fragment's).
 #[cfg(not(feature = "largeblob-ext"))]
-fn lb_set(set: &[u8], offset: u64, length: Option<u64>, param: &[u8]) -> Vec<u8> {
+pub(super) fn lb_set(set: &[u8], offset: u64, length: Option<u64>, param: &[u8]) -> Vec<u8> {
     let mut buf = [0u8; 128];
     let n = {
         let mut e = Encoder::new(Cursor::new(&mut buf[..]));
@@ -103,7 +103,7 @@ fn lb_set(set: &[u8], offset: u64, length: Option<u64>, param: &[u8]) -> Vec<u8>
 /// The pinUvAuthParam a `set` fragment carries: MAC over
 /// `0xff×32 ‖ 0x0c ‖ 0x00 ‖ offset_le(4) ‖ SHA-256(fragment)`.
 #[cfg(not(feature = "largeblob-ext"))]
-fn lb_param(token: &[u8; 32], offset: u32, fragment: &[u8]) -> Vec<u8> {
+pub(super) fn lb_param(token: &[u8; 32], offset: u32, fragment: &[u8]) -> Vec<u8> {
     let mut vd = [0u8; 70];
     vd[..32].fill(0xff);
     vd[32] = CTAP_LARGE_BLOBS;
