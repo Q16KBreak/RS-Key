@@ -2,9 +2,9 @@
 // Copyright (C) 2026 RS-Key contributors
 
 use super::*;
-use crate::Slot;
 use crate::tests::response;
 use crate::uart::tests::{Port, sent};
+use crate::{Light, Slot};
 
 impl SwitchedUart for Port {
     fn power_on(&mut self) -> Result<(), IoError> {
@@ -81,6 +81,7 @@ fn two_warm_matches_are_returned_before_any_sleep_work() -> Result<(), Failure> 
     for now in [201, 202] {
         sensor.start(Operation::verify(now, now + 1000))?;
         exchange(&mut sensor, now, Request::Finger, 0, &[0])?;
+        exchange(&mut sensor, now, Request::Light(Light::Waiting), 0, &[])?;
         exchange(&mut sensor, now, Request::Match, 0, &[])?;
         let hit = exchange(
             &mut sensor,
@@ -196,6 +197,7 @@ fn a_draining_command_keeps_the_rail_until_the_result_is_consumed() -> Result<()
     let mut sensor = running()?;
     sensor.start(Operation::verify(201, 1000))?;
     exchange(&mut sensor, 201, Request::Finger, 0, &[0])?;
+    exchange(&mut sensor, 201, Request::Light(Light::Waiting), 0, &[])?;
     exchange(&mut sensor, 202, Request::Match, 0, &[])?;
     assert_eq!(sensor.sleep(203), Err(Failure::Busy));
     sensor.cancel(204);
@@ -275,6 +277,7 @@ fn interrupted_on_cancel_itself_does_not_prove_a_drained_result() -> Result<(), 
     let mut sensor = running()?;
     sensor.start(Operation::verify(201, 1000))?;
     exchange(&mut sensor, 201, Request::Finger, 0, &[0])?;
+    exchange(&mut sensor, 201, Request::Light(Light::Waiting), 0, &[])?;
     exchange(&mut sensor, 202, Request::Match, 0, &[])?;
     sensor.cancel(203);
     let code = super::super::INTERRUPTED;

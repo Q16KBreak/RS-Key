@@ -4,7 +4,7 @@
 //! One match, enrollment sample, erase or inventory. The UART owner serializes exchanges
 //! and must drain a cancelled or timed-out transaction before starting another.
 
-use crate::{ENROLL_SAMPLES, Error, Reply, Request, SLOT_COUNT, Slot};
+use crate::{ENROLL_SAMPLES, Error, Light, Reply, Request, SLOT_COUNT, Slot};
 
 pub(crate) const QUERY_INTERVAL_MS: u64 = 200;
 
@@ -29,6 +29,7 @@ impl Inventory {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Observation {
+    FeedbackComplete,
     Matched { slot: Slot, score: u16 },
     NoMatch,
     Sample { remaining: u8 },
@@ -52,6 +53,7 @@ pub enum Failure {
 
 #[derive(Clone, Copy)]
 enum Goal {
+    Feedback(Light),
     Match,
     AwaitPress,
     Capture { slot: Slot, sample: u8 },
@@ -77,6 +79,15 @@ pub struct Operation {
 }
 
 impl Operation {
+    pub fn feedback(success: bool, now_ms: u64, deadline_ms: u64) -> Self {
+        let light = if success {
+            Light::Success
+        } else {
+            Light::Failure
+        };
+        Self::new(Goal::Feedback(light), now_ms, deadline_ms)
+    }
+
     pub fn verify(now_ms: u64, deadline_ms: u64) -> Self {
         Self::new(Goal::Match, now_ms, deadline_ms)
     }
@@ -112,6 +123,7 @@ impl Operation {
             goal,
             phase: Phase::Ready {
                 request: match goal {
+                    Goal::Feedback(light) => Request::Light(light),
                     Goal::Count | Goal::Scan { .. } => Request::Count,
                     Goal::Match | Goal::AwaitPress | Goal::Capture { .. } => Request::Finger,
                     Goal::Check(slot) | Goal::Erasing(slot) => Request::Occupied(slot),
@@ -135,6 +147,7 @@ impl Operation {
         matches!(
             (self.goal, request),
             (Goal::Count, Request::Count)
+                | (Goal::Feedback(_), Request::Light(_))
                 | (Goal::Capture { .. } | Goal::Match, Request::Finger)
                 | (Goal::Check(_), Request::Occupied(_))
                 | (Goal::Clear, Request::Clear)
@@ -200,9 +213,23 @@ impl Operation {
                 self.repoll(Request::Finger, now_ms);
                 return Ok(None);
             }
+            // Do not invite a press until the previous finger has lifted.
+            (Request::Light(Light::Waiting), Reply::Ack | Reply::LightRejected) => {
+                match self.goal {
+                    Goal::Match => Request::Match,
+                    Goal::Capture { sample, .. } => Request::Capture(sample),
+                    _ => return Err(Failure::Unexpected),
+                }
+            }
+            (
+                Request::Light(Light::Success | Light::Failure),
+                Reply::Ack | Reply::LightRejected,
+            ) => {
+                return Ok(Some(Observation::FeedbackComplete));
+            }
             (Request::Finger, Reply::Finger(present)) => match (self.goal, present) {
-                (Goal::Match, false) | (Goal::AwaitPress, true) => Request::Match,
-                (Goal::Capture { sample, .. }, false) => Request::Capture(sample),
+                (Goal::Match | Goal::Capture { .. }, false) => Request::Light(Light::Waiting),
+                (Goal::AwaitPress, true) => Request::Match,
                 (Goal::Match | Goal::Capture { .. }, true) | (Goal::AwaitPress, false) => {
                     self.repoll(request, now_ms);
                     return Ok(None);

@@ -23,6 +23,7 @@ pub struct Backend<U, R> {
     module: Module<U>,
     runtime: R,
     warm_until: u64,
+    feedback: Option<bool>,
 }
 
 impl<U: SwitchedUart, R: Runtime> Backend<U, R> {
@@ -31,10 +32,13 @@ impl<U: SwitchedUart, R: Runtime> Backend<U, R> {
             module: Module::new(uart),
             runtime,
             warm_until: 0,
+            feedback: None,
         }
     }
 
     fn begin(&mut self, operation: Operation, deadline_ms: u64) -> Result<(), R::Error> {
+        // A new request supersedes an unsent indication, never an in-flight frame.
+        self.feedback = None;
         while !self.module.ready() {
             let now = self.runtime.now_ms();
             if now >= deadline_ms {
@@ -87,17 +91,28 @@ impl<U: SwitchedUart, R: Runtime> ManagedSensor for Backend<U, R> {
         self.erase(Operation::clear)
     }
 
+    fn feedback(&mut self, success: bool) {
+        self.feedback = Some(success);
+    }
+
     fn maintain(&mut self, now_ms: u64) -> Result<(), R::Error> {
         if self.module.phase() == Phase::Off {
             return Ok(());
         }
         if self.module.ready() {
-            if now_ms >= self.warm_until {
-                self.module.sleep(now_ms).map_err(R::fault)?;
+            if let Some(success) = self.feedback.take() {
+                self.warm_until = now_ms.saturating_add(WARM_MS);
+                self.module
+                    .start(Operation::feedback(success, now_ms, self.warm_until))
+                    .map_err(R::fault)?;
+            } else {
+                if now_ms >= self.warm_until {
+                    self.module.sleep(now_ms).map_err(R::fault)?;
+                }
+                return Ok(());
             }
-        } else {
-            self.module.poll(now_ms).map_err(R::fault)?;
         }
+        self.module.poll(now_ms).map_err(R::fault)?;
         Ok(())
     }
 }
@@ -132,12 +147,15 @@ impl<U: SwitchedUart, R: Runtime> Sensor for Backend<U, R> {
             Observation::Saved(slot) => Reading::Saved(slot.id()),
             Observation::Matched { slot, .. } => Reading::Match(slot.id()),
             Observation::NoMatch => Reading::NoMatch,
-            Observation::Erased => return Err(R::fault(Failure::Unexpected)),
+            Observation::Erased | Observation::FeedbackComplete => {
+                return Err(R::fault(Failure::Unexpected));
+            }
         }))
     }
 
     fn cancel(&mut self, now_ms: u64) {
         self.module.cancel(now_ms);
+        self.feedback(false);
     }
 }
 

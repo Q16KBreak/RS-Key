@@ -56,6 +56,13 @@ impl Reader {
         self.service.reset(fs).map_err(sensor_error)
     }
 
+    fn feedback(&mut self, success: bool) {
+        // An enrollment stays open between samples; only publication is success.
+        if let Some(sensor) = self.service.idle() {
+            sensor.feedback(success);
+        }
+    }
+
     /// The worker calls this between dispatches; an open enrollment holds power.
     pub fn maintain(&mut self) -> Result<(), CtapError> {
         let now = self.interaction.now_ms();
@@ -165,16 +172,20 @@ pub(crate) fn verify<S: Storage, R: Rng>(
         .service
         .verify(owner, ctx.now_ms, deadline)
         .map_err(sensor_error)?;
-    match reader.finish(ctx.fs, owner, &mut ctx.now_ms, deadline)? {
-        Event::Matched(binding) => {
-            live_pin(ctx)?;
-            Ok(binding)
-        }
-        Event::NoMatch => Err(match rsk_bio::retries(ctx.fs).map_err(store_error)? {
-            Some(0) => CtapError::UvBlocked,
-            Some(_) => CtapError::UvInvalid,
-            None => CtapError::IntegrityFailure,
+    let result = reader.finish(ctx.fs, owner, &mut ctx.now_ms, deadline);
+    let result = match result {
+        Ok(Event::Matched(binding)) => live_pin(ctx).map(|()| binding),
+        Ok(Event::NoMatch) => Err(match rsk_bio::retries(ctx.fs) {
+            Ok(Some(0)) => CtapError::UvBlocked,
+            Ok(Some(_)) => CtapError::UvInvalid,
+            Ok(None) => CtapError::IntegrityFailure,
+            Err(e) => store_error(e),
         }),
-        _ => Err(CtapError::IntegrityFailure),
+        Ok(_) => Err(CtapError::IntegrityFailure),
+        Err(e) => Err(e),
+    };
+    if let Some(reader) = &mut ctx.state.fingerprint {
+        reader.feedback(result.is_ok());
     }
+    result
 }
