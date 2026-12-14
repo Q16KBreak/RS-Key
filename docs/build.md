@@ -128,6 +128,15 @@ or a replayed reply. It does not set a security level, provision module keys
 or try an alternate wire protocol. Confirm the board wiring, existing storage
 layout and [automatic OTP sealing status](otp-fuses.md) before upgrading.
 
+A separate read-only bench test on one FPM583F (`XS-F2`, software `ML12-106`)
+also received valid EF01 replies to `ReadSysPara` (`0x0F`) and `ReadINFpage`
+(`0x16`). The information page ended after **128 bytes**, not the 512 bytes
+described in the FPM383C V1.2 security protocol. The value `3` at byte offset
+6 in the basic parameters is a match threshold, not evidence of AES Level 3.
+Support for authenticated matching on this revision is **unconfirmed**. Do
+not test it by changing the level or generating keys: the level can be
+irreversible and key generation can erase existing templates.
+
 ## Environment variables
 
 `BOARD` loads defaults from a named TOML file under `firmware/boards/`.
