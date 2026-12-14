@@ -74,7 +74,7 @@ tag: the USB `bcdDevice` build counter (bumped on every behavior change), and
   `pinComplexityPolicy` (`0x1B`) answers `true`, and it takes precedence over the
   `strong-pin` shape rule when both features are on. The default build is
   unchanged. **bcdDevice → 0x0BF7.**
-- [FPM583F build history](docs/fpm583f/history.md): FPM583F inventory. **bcdDevice → 0x0BFD.**
+- [FPM583F build history](docs/fpm583f/history.md): FPM583F transfers. **bcdDevice → 0x0BFE.**
 
 ## [0.5.0] - 2026-12-03
 

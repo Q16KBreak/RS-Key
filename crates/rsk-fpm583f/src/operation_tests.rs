@@ -2,21 +2,7 @@
 // Copyright (C) 2026 RS-Key contributors
 
 use super::*;
-use crate::{HEADER, PASSWORD, checksum};
-
-fn response(request: Request, status: u32, data: &[u8]) -> Vec<u8> {
-    let mut app = PASSWORD.to_vec();
-    app.extend_from_slice(&request.command());
-    app.extend_from_slice(&status.to_be_bytes());
-    app.extend_from_slice(data);
-    app.push(checksum(&app));
-    let mut frame = HEADER.to_vec();
-    let len = u16::try_from(app.len()).expect("short module reply");
-    frame.extend_from_slice(&len.to_be_bytes());
-    frame.push(checksum(&frame));
-    frame.extend(app);
-    frame
-}
+use crate::tests::response;
 
 fn deliver(
     op: &mut Operation,

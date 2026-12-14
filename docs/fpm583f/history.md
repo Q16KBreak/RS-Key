@@ -3,6 +3,9 @@
 
 # FPM583F build history
 
+- **FPM583F transfers.** Drive one UART request at a time, bound transmit
+  and receive waits, and drain cancelled operations before reuse. No sensor
+  is enabled in firmware yet. **bcdDevice → 0x0BFE.**
 - **FPM583F inventory.** Cross-check slot occupancy against the module's
   counts before and after each scan. The driver remains outside the default
   image. **bcdDevice → 0x0BFD.**

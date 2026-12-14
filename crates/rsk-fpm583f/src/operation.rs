@@ -6,7 +6,7 @@
 
 use crate::{ENROLL_SAMPLES, Error, Reply, Request, SLOT_COUNT, Slot};
 
-const QUERY_INTERVAL_MS: u64 = 200;
+pub(crate) const QUERY_INTERVAL_MS: u64 = 200;
 
 /// Occupancy only; the UART protocol cannot identify a replacement in the same slot.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +33,9 @@ pub enum Observation {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Failure {
+    Busy,
+    Unavailable,
+    Io(crate::uart::IoError),
     Timeout,
     Closed,
     Unexpected,
@@ -105,6 +108,32 @@ impl Operation {
         self.phase = Phase::Closed;
     }
 
+    pub(crate) fn fresh(&self) -> bool {
+        matches!(
+            (self.goal, self.phase),
+            (
+                Goal::Count,
+                Phase::Ready {
+                    request: Request::Count,
+                    ..
+                }
+            ) | (
+                Goal::Capture { .. } | Goal::Match,
+                Phase::Ready {
+                    request: Request::Finger,
+                    ..
+                }
+            )
+        )
+    }
+
+    pub(crate) fn pending(&self) -> Option<Request> {
+        match self.phase {
+            Phase::Ready { request, .. } | Phase::Waiting(request) => Some(request),
+            Phase::Closed => None,
+        }
+    }
+
     fn check_time(&mut self, now_ms: u64) -> Result<(), Failure> {
         if matches!(self.phase, Phase::Closed) {
             return Err(Failure::Closed);
@@ -140,6 +169,15 @@ impl Operation {
             self.phase = Phase::Waiting(request);
             return Ok(None);
         };
+        self.advance(now_ms, request, reply)
+    }
+
+    pub(crate) fn advance(
+        &mut self,
+        now_ms: u64,
+        request: Request,
+        reply: Reply,
+    ) -> Result<Option<Observation>, Failure> {
         let next = match (request, reply) {
             (Request::Finger, Reply::Finger(true))
             | (
@@ -226,9 +264,5 @@ impl Operation {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::expect_used,
-    reason = "a malformed test fixture must fail the test"
-)]
 #[path = "operation_tests.rs"]
 mod tests;
