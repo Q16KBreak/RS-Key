@@ -684,7 +684,11 @@ impl FidoState {
             self.paut.permissions &= PERM_LBW;
             self.paut.user_present = false;
             self.paut.user_verified = false;
-            self.paut.uv_method = crate::uvm::Method::None;
+            // Keep the issuing channel and template binding enforceable for
+            // remaining lbw fragments, not the spent ceremony's UP or UV.
+            if self.paut.permissions == 0 || !self.paut.uv_method.is_fingerprint() {
+                self.paut.uv_method = crate::uvm::Method::None;
+            }
         }
     }
 

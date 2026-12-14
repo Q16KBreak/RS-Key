@@ -204,6 +204,8 @@ fn write_fragment<S: Storage, R: Rng>(
         {
             return Err(CtapError::PinAuthInvalid);
         }
+        #[cfg(any(test, feature = "biometrics"))]
+        crate::fingerprint::check_token_binding(ctx)?;
         ctx.state.mark_token_used(ctx.now_ms);
     }
 

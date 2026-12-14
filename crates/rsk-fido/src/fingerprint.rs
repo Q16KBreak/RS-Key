@@ -152,6 +152,16 @@ pub(crate) fn live_pin<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>) -> Result<(), Ct
     }
 }
 
+pub(crate) fn check_token_binding<S: Storage, R: Rng>(
+    ctx: &mut Ctx<S, R>,
+) -> Result<(), CtapError> {
+    if let crate::uvm::Method::Fingerprint(binding) = ctx.state.paut.uv_method {
+        live_pin(ctx)?;
+        binding.check(ctx.fs).map_err(store_error)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn verify<S: Storage, R: Rng>(
     ctx: &mut Ctx<S, R>,
 ) -> Result<rsk_bio::Reservation, CtapError> {
