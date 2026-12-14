@@ -70,6 +70,10 @@ fn two_matches_require_two_releases_and_consume_each_reply_once() -> Result<(), 
         assert_eq!(op.next_request(start + 199)?, None);
         let now = start + 200;
         assert_eq!(deliver(&mut op, now, Request::Finger, 0, &[0])?, None);
+        assert_eq!(
+            deliver(&mut op, now, Request::Light(Light::Waiting), 0, &[])?,
+            None
+        );
         assert_eq!(deliver(&mut op, now, Request::Match, 0, &[])?, None);
         assert_eq!(deliver(&mut op, now, Request::MatchResult, 4, &[])?, None);
         assert_eq!(op.next_request(now + 199)?, None);
@@ -102,6 +106,7 @@ fn two_matches_require_two_releases_and_consume_each_reply_once() -> Result<(), 
 fn capture(sample: u8) -> Result<Operation, Failure> {
     let mut op = Operation::capture(Slot(3), sample, 0, 500).map_err(Failure::Protocol)?;
     assert_eq!(deliver(&mut op, 0, Request::Finger, 0, &[0])?, None);
+    deliver(&mut op, 0, Request::Light(Light::Waiting), 0, &[])?;
     assert_eq!(deliver(&mut op, 0, Request::Capture(sample), 0, &[])?, None);
     Ok(op)
 }
@@ -160,6 +165,7 @@ fn stale_cancelled_and_late_frames_cannot_finish_a_match() -> Result<(), Failure
     ] {
         let mut op = Operation::verify(0, 100);
         deliver(&mut op, 1, Request::Finger, 0, &[0])?;
+        deliver(&mut op, 1, Request::Light(Light::Waiting), 0, &[])?;
         deliver(&mut op, 2, Request::Match, 0, &[])?;
         assert_eq!(op.next_request(4)?, Some(Request::MatchResult));
         if cancel {
@@ -175,6 +181,7 @@ fn stale_cancelled_and_late_frames_cannot_finish_a_match() -> Result<(), Failure
 fn a_mismatch_or_capture_timeout_does_not_rearm_matching() -> Result<(), Failure> {
     let mut op = Operation::verify(0, 1000);
     deliver(&mut op, 1, Request::Finger, 0, &[0])?;
+    deliver(&mut op, 1, Request::Light(Light::Waiting), 0, &[])?;
     deliver(&mut op, 2, Request::Match, 0, &[])?;
     assert_eq!(
         deliver(&mut op, 3, Request::MatchResult, 0, &[0; 6])?,
@@ -193,12 +200,14 @@ fn a_mismatch_or_capture_timeout_does_not_rearm_matching() -> Result<(), Failure
 fn do_not_retry_start_commands_or_use_data_from_a_failed_query() -> Result<(), Failure> {
     let mut op = Operation::verify(0, 100);
     deliver(&mut op, 1, Request::Finger, 0, &[0])?;
+    deliver(&mut op, 1, Request::Light(Light::Waiting), 0, &[])?;
     assert_eq!(
         deliver(&mut op, 2, Request::Match, 4, &[]),
         Err(Failure::Unexpected)
     );
     let mut op = Operation::verify(0, 100);
     deliver(&mut op, 1, Request::Finger, 0, &[0])?;
+    deliver(&mut op, 1, Request::Light(Light::Waiting), 0, &[])?;
     deliver(&mut op, 2, Request::Match, 0, &[])?;
     assert_eq!(
         deliver(&mut op, 3, Request::MatchResult, 0x0a, &[0, 1, 0, 0, 0, 3]),

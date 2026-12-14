@@ -161,6 +161,18 @@ fn out_of_profile_parameters_cannot_reach_the_wire() -> Result<(), Error> {
     let mut longest = 0;
     for (request, app) in [
         (Request::Capture(6), &[1, 0x11, 6, 0xe8][..]),
+        (
+            Request::Light(Light::Waiting),
+            &[2, 0x0f, 1, 4, 0, 0, 0, 0xea],
+        ),
+        (
+            Request::Light(Light::Success),
+            &[2, 0x0f, 4, 1, 100, 1, 1, 0x84],
+        ),
+        (
+            Request::Light(Light::Failure),
+            &[2, 0x0f, 4, 2, 100, 1, 1, 0x83],
+        ),
         (Request::CaptureResult, &[1, 0x12, 0xed]),
         (Request::Save(last), &[1, 0x13, 0, 99, 0x89]),
         (Request::SaveResult(last), &[1, 0x14, 0xeb]),

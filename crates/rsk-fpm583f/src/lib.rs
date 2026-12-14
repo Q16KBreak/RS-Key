@@ -24,8 +24,8 @@ const LINK: usize = HEADER.len() + 3;
 const PASSWORD: [u8; 4] = [0; 4];
 const REQUEST: usize = PASSWORD.len() + 2 + 1;
 const RESPONSE: usize = REQUEST + 4;
-/// Erase carries a mode and two-byte slot; the largest reply is a match.
-pub const MAX_REQUEST: usize = LINK + REQUEST + 3;
+/// LED control carries five parameters; the largest reply is a match.
+pub const MAX_REQUEST: usize = LINK + REQUEST + 5;
 pub const MAX_REPLY: usize = LINK + RESPONSE + 6;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -46,7 +46,27 @@ impl Slot {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Light {
+    Waiting,
+    Success,
+    Failure,
+}
+
+impl Light {
+    // Original protocol §5.31: solid blue, or a single 100 × 10 ms pulse.
+    // The module ends the pulse itself, even while the host is busy.
+    fn params(self) -> &'static [u8; 5] {
+        match self {
+            Self::Waiting => &[1, 4, 0, 0, 0],
+            Self::Success => &[4, 1, 100, 1, 1],
+            Self::Failure => &[4, 2, 100, 1, 1],
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Request {
+    Light(Light),
     Finger,
     Capture(u8),
     CaptureResult,
@@ -66,6 +86,7 @@ pub enum Request {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Reply {
     Ack,
+    LightRejected,
     Busy,
     Finger(bool),
     Captured { suggested: Slot, progress: u8 },
@@ -109,11 +130,13 @@ impl Request {
             Self::Finger => [1, 0x35],
             Self::Count => [2, 3],
             Self::Sleep => [2, 0x0c],
+            Self::Light(_) => [2, 0x0f],
         }
     }
 
     pub fn encode(self, out: &mut [u8; MAX_REQUEST]) -> Result<&[u8], Error> {
         let params: &[u8] = match self {
+            Self::Light(light) => light.params(),
             Self::Capture(n @ 1..=ENROLL_SAMPLES) => &[n],
             Self::Capture(_) => return Err(Error::Parameter),
             Self::Save(slot) | Self::Occupied(slot) => &slot.id().to_be_bytes(),
@@ -183,6 +206,9 @@ impl Request {
         };
         match u32::from_be_bytes([*a, *b, *c, *d]) {
             0 => self.success(data).map(Some),
+            // An optional LED command can be refused. Only a verified frame
+            // for that exact command can end the indication exchange.
+            _ if matches!(self, Self::Light(_)) => Ok(Some(Reply::LightRejected)),
             4 => Ok(Some(Reply::Busy)),
             8 if self == Self::MatchResult => Ok(Some(Reply::NoFinger)),
             code => Err(Error::Module(code)),

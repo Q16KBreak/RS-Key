@@ -3,6 +3,10 @@
 
 # FPM583F build history
 
+- **Fingerprint indicators.** On `fingerprint-fpm583f` builds the board LED
+  stays off. The reader shows solid blue when ready for a finger, then green
+  for one second on success or red for one second on failure. The result
+  pulse does not delay the host response. **bcdDevice → 0x0C06.**
 - **FPM583F touch timing.** If the module reports no finger before the
   verification deadline, wait for a press within the same attempt. A real
   mismatch still ends the attempt. **bcdDevice → 0x0C05.**

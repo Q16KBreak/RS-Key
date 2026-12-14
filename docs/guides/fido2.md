@@ -5,6 +5,14 @@ BioEnrollment. Set a client PIN first, then use a fingerprint manager to add
 a finger. Lift and press again for each sample. Keep the PIN: it authorizes
 template management and restores the biometric retry budget. A sign-in
 cannot authorize adding a finger. Each new sign-in needs a fresh touch.
+
+With `fingerprint-fpm583f` the board status LED stays off. On readers with
+RGB control, lift your finger and wait for solid blue before pressing. Follow
+the client's prompts for each enrollment sample. The reader shows green for
+one second when enrollment or fingerprint verification succeeds, or red for
+one second on failure. Green confirms the biometric step, not the website's
+decision to sign you in.
+
 If the reader's first capture window closes before you touch it, press and
 hold the enrolled finger while the client is still waiting. You do not need
 to restart the request. A mismatched finger still ends the attempt.

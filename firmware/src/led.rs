@@ -379,6 +379,9 @@ impl Blinker {
     }
 
     fn tick(&mut self) -> RGB8 {
+        if cfg!(feature = "fingerprint-fpm583f") {
+            return RGB8::default();
+        }
         // A wink pre-empts every ambient status but the touch prompt; the phase
         // state below is left untouched, so the status blink resumes where it was.
         if let Some(c) = wink_colour() {
@@ -614,6 +617,11 @@ fn splitmix32(mut x: u32) -> u32 {
 #[cfg(not(led_kind = "none"))]
 #[embassy_executor::task]
 pub async fn ws2812_task(mut ws2812: PioWs2812<'static, PIO0, 0, MAX_LEDS, Ws2812Order>) {
+    if cfg!(feature = "fingerprint-fpm583f") {
+        // Clear the latched pixels once, including across a warm reboot.
+        ws2812.write(&[RGB8::default(); MAX_LEDS]).await;
+        return;
+    }
     let mut tick: u32 = 0;
     // LEGACY blink state (tracked here because it is the only effect that
     // needs mutable state across ticks).

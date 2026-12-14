@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::tests::response;
-use crate::{MAX_REQUEST, Slot};
+use crate::{Light, MAX_REQUEST, Slot};
 use std::collections::VecDeque;
 
 pub(super) struct Port {
@@ -85,11 +85,34 @@ fn exchange(
 fn matching(deadline: u64) -> Result<Driver<Port>, Failure> {
     let mut driver = verify(deadline)?;
     exchange(&mut driver, 1, Request::Finger, 0, &[0])?;
+    exchange(&mut driver, 1, Request::Light(Light::Waiting), 0, &[])?;
     exchange(&mut driver, 2, Request::Match, 0, &[])?;
     Ok(driver)
 }
 
 const HIT: [u8; 6] = [0, 1, 0, 99, 0, 3];
+
+#[test]
+fn a_refused_light_cannot_decide_or_repeat_a_match() -> Result<(), Failure> {
+    let mut driver = verify(1000)?;
+    exchange(&mut driver, 1, Request::Finger, 0, &[0])?;
+    assert_eq!(
+        exchange(&mut driver, 2, Request::Light(Light::Waiting), 1, &[])?,
+        None
+    );
+    exchange(&mut driver, 3, Request::Match, 0, &[])?;
+    assert_eq!(
+        exchange(&mut driver, 4, Request::MatchResult, 0, &[0; 6])?,
+        Some(Observation::NoMatch)
+    );
+    driver.start(Operation::feedback(false, 5, 100))?;
+    assert_eq!(
+        exchange(&mut driver, 5, Request::Light(Light::Failure), 4, &[])?,
+        Some(Observation::FeedbackComplete)
+    );
+    assert!(driver.ready());
+    Ok(())
+}
 
 #[test]
 fn no_finger_waits_for_a_press_inside_the_same_verification() -> Result<(), Failure> {
@@ -209,6 +232,7 @@ fn fragmented_writes_and_reads_wait_for_the_last_stop_bit() -> Result<(), Failur
     }
     driver.uart.write_limit = usize::MAX;
     driver.uart.read_limit = usize::MAX;
+    exchange(&mut driver, 101, Request::Light(Light::Waiting), 0, &[])?;
     exchange(&mut driver, 101, Request::Match, 0, &[])?;
     let result = exchange(&mut driver, 101, Request::MatchResult, 0, &HIT)?;
     assert_eq!(
@@ -293,6 +317,7 @@ fn cancellation_and_deadline_discard_an_in_flight_hit_before_reuse() -> Result<(
         assert!(driver.ready());
         driver.start(Operation::verify(12, 90))?;
         exchange(&mut driver, 12, Request::Finger, 0, &[0])?;
+        exchange(&mut driver, 12, Request::Light(Light::Waiting), 0, &[])?;
         exchange(&mut driver, 13, Request::Match, 0, &[])?;
         assert_eq!(
             exchange(&mut driver, 14, Request::MatchResult, 0, &[0; 6])?,
@@ -338,6 +363,7 @@ fn partial_capture_drains_but_unsent_save_is_never_started() -> Result<(), Failu
     for partial in [true, false] {
         driver.start(Operation::capture(Slot(3), 1, 0, 1000).map_err(Failure::Protocol)?)?;
         exchange(&mut driver, 10, Request::Finger, 0, &[0])?;
+        exchange(&mut driver, 10, Request::Light(Light::Waiting), 0, &[])?;
         if partial {
             driver.uart.write_limit = 1;
             driver.poll(10)?;
@@ -393,6 +419,7 @@ fn accepted_save_is_polled_to_completion_without_releasing_a_binding() -> Result
     let mut driver = Driver::new(Port::default());
     driver.start(Operation::capture(Slot(3), 1, 0, 1000).map_err(Failure::Protocol)?)?;
     exchange(&mut driver, 1, Request::Finger, 0, &[0])?;
+    exchange(&mut driver, 1, Request::Light(Light::Waiting), 0, &[])?;
     exchange(&mut driver, 2, Request::Capture(1), 0, &[])?;
     exchange(&mut driver, 3, Request::CaptureResult, 0, &[0, 3, 100])?;
     exchange(&mut driver, 4, Request::Save(Slot(3)), 0, &[])?;

@@ -18,9 +18,10 @@ struct Clock {
     cancelled: Cell<bool>,
     saved: Cell<bool>,
     cancel_on_save: Cell<bool>,
-    no_match: Cell<bool>,
     waiting: Cell<bool>,
     idle: Cell<bool>,
+    feedback: Cell<Option<bool>>,
+    no_match: Cell<bool>,
 }
 
 impl Interaction for Clock {
@@ -69,6 +70,10 @@ impl Sensor for Port {
 }
 
 impl ManagedSensor for Port {
+    fn feedback(&mut self, success: bool) {
+        self.0.feedback.set(Some(success));
+    }
+
     fn maintain(&mut self, _: u64) -> Result<(), CtapError> {
         self.0.idle.set(true);
         Ok(())
@@ -200,6 +205,39 @@ fn u2f_on_a_display_still_needs_the_pin_pad_with_a_reader_attached() {
 }
 
 #[test]
+fn enrollment_signals_success_only_after_publication() {
+    let (mut a, clock) = device();
+    let next = begin(&mut a);
+    assert_eq!(clock.feedback.get(), None);
+    clock.now.set(2000);
+    assert_ok(&a.send(CTAP_BIO_ENROLLMENT, &next));
+    assert_eq!(rsk_bio::configured(&mut a.fs), Ok(true));
+    assert_eq!(clock.feedback.get(), Some(true));
+}
+
+#[test]
+fn verification_signals_the_outcome_of_each_attempt() {
+    let (mut a, clock) = device();
+    let next = begin(&mut a);
+    clock.now.set(2000);
+    assert_ok(&a.send(CTAP_BIO_ENROLLMENT, &next));
+    for success in [false, true] {
+        clock.no_match.set(!success);
+        clock.feedback.set(None);
+        let result = crate::fingerprint::verify(&mut crate::Ctx {
+            dev: super::dev(),
+            fs: &mut a.fs,
+            rng: &mut a.rng,
+            state: &mut a.state,
+            now_ms: clock.now.get(),
+            presence: &mut super::AlwaysConfirm,
+        });
+        assert_eq!(result.is_ok(), success);
+        assert_eq!(clock.feedback.get(), Some(success));
+    }
+}
+
+#[test]
 fn cancel_during_save_never_publishes_a_physical_slot() {
     let (mut a, clock) = device();
     let next = begin(&mut a);
@@ -210,6 +248,7 @@ fn cancel_during_save_never_publishes_a_physical_slot() {
         CtapError::KeepAliveCancel.as_u8()
     );
     assert!(clock.saved.get());
+    assert_eq!(clock.feedback.get(), Some(false));
     assert!(!clock.waiting.get());
     assert_eq!(rsk_bio::configured(&mut a.fs), Ok(false));
 }
@@ -240,5 +279,6 @@ fn absolute_token_expiry_during_the_final_inventory_prevents_publication() {
         CtapError::PinAuthInvalid.as_u8()
     );
     assert!(clock.saved.get());
+    assert_eq!(clock.feedback.get(), Some(false));
     assert_eq!(rsk_bio::configured(&mut a.fs), Ok(false));
 }

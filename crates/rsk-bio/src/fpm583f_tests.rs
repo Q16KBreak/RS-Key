@@ -17,6 +17,7 @@ struct Port {
     held: bool,
     samples: u8,
     commands: Rc<RefCell<Vec<u16>>>,
+    lights: Rc<RefCell<Vec<[u8; 5]>>>,
     cycles: Rc<Cell<u32>>,
 }
 
@@ -34,6 +35,12 @@ impl Uart for Port {
             .borrow_mut()
             .push(u16::from_be_bytes([*a, *b]));
         let data: &[u8] = match (*a, *b, args) {
+            (2, 0x0f, params) => {
+                self.lights
+                    .borrow_mut()
+                    .push(params.try_into().map_err(|_| IoError::Framing)?);
+                &[]
+            }
             (2, 3, []) => &[0, u8::from(self.saved)],
             (1, 0x33, [0, slot]) => &[u8::from(self.saved && *slot == 0), 0, *slot],
             (1, 0x35, []) => &[u8::from(core::mem::take(&mut self.held))],
@@ -187,7 +194,7 @@ fn enroll_and_match_twice_through_the_uart_adapter() -> Result<(), crate::Error<
         assert!(
             commands
                 .borrow()
-                .ends_with(&[0x0135, 0x0135, 0x0121, 0x0122])
+                .ends_with(&[0x0135, 0x0135, 0x020f, 0x0121, 0x0122])
         );
         assert_eq!(crate::retries(&mut fs), Ok(Some(crate::MAX_RETRIES)));
     }
@@ -201,6 +208,27 @@ fn enroll_and_match_twice_through_the_uart_adapter() -> Result<(), crate::Error<
     assert_eq!(crate::configured(&mut fs), Ok(false));
     service.reset(&mut fs)?;
     assert!(commands.borrow().ends_with(&[0x0131, 0x0132, 0x0203]));
+    Ok(())
+}
+
+#[test]
+fn result_pulses_are_deferred_and_do_not_hold_up_the_next_request() -> Result<(), Failure> {
+    let port = Port::default();
+    let lights = Rc::clone(&port.lights);
+    let clock = Clock::default();
+    let mut backend = Backend::new(port, &clock);
+    backend.clear()?;
+    for success in [true, false] {
+        backend.feedback(success);
+        let now = clock.0.get();
+        backend.maintain(now)?;
+        backend.maintain(now)?;
+        // The pulse is timed by the module, not a blocking sleep on the worker.
+        assert!(backend.module.ready());
+        assert_eq!(clock.0.get(), now);
+        backend.clear()?;
+    }
+    assert_eq!(*lights.borrow(), [[4, 1, 100, 1, 1], [4, 2, 100, 1, 1]]);
     Ok(())
 }
 

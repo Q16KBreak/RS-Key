@@ -169,7 +169,13 @@ pub(crate) fn enroll<S: Storage, R: Rng>(
             match command {
                 ENUMERATE => enumerate(ctx.fs, out),
                 RENAME | REMOVE => edit(ctx, &req, command),
-                _ => sample(ctx, &req, command == BEGIN, out),
+                _ => {
+                    let result = sample(ctx, &req, command == BEGIN, out);
+                    if let Some(reader) = &mut ctx.state.fingerprint {
+                        reader.feedback(result.is_ok());
+                    }
+                    result
+                }
             }
         }
         _ => Err(CtapError::InvalidSubcommand),
