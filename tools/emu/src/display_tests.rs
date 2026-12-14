@@ -424,6 +424,7 @@ fn panel_bench(
     )));
 
     let cfg = Config {
+        fingerprint: None,
         store: None,
         presence: PresenceMode::Instant,
         display: true,

@@ -17,6 +17,7 @@ mod bcd;
 mod ccid;
 mod device;
 mod display;
+mod fingerprint;
 mod hid;
 mod image;
 mod otp_kbd;
@@ -71,6 +72,7 @@ usage: rsk-emu [options]
   --ccid-port <n>     APDU/card port, 0 disables (default 7800)
   --store <path>      persist the file system here (default: memory only)
   --touch             ask for every user presence on the terminal
+  --fingerprint       in-memory reader; enter one finger label per prompt on stdin
   --auto-touch-ms <n> mark presence pending, then approve it after n milliseconds
   --display           open the trusted display in a window; presence is an
                       on-screen hold, exactly as on a screen board
@@ -112,6 +114,7 @@ fn main() {
     let mut ccid_port = DEFAULT_CCID_PORT;
     let mut cfg = Config {
         store: None,
+        fingerprint: None,
         presence: PresenceMode::Instant,
         display: false,
         usbip: None,
@@ -125,6 +128,7 @@ fn main() {
         power_cut: None,
     };
     let mut touch = false;
+    let mut fingerprint = false;
     let mut auto_touch = None;
     let mut tap_script = None;
     let mut tap_port = None;
@@ -149,6 +153,7 @@ fn main() {
             "--ccid-port" => ccid_port = parse_port(&value("--ccid-port")),
             "--store" => cfg.store = Some(value("--store").into()),
             "--touch" => touch = true,
+            "--fingerprint" => fingerprint = true,
             "--auto-touch-ms" => auto_touch = Some(parse_millis(&value("--auto-touch-ms"))),
             "--display" => cfg.display = true,
             "--headless" => headless = true,
@@ -186,6 +191,9 @@ fn main() {
     }
     if auto_touch.is_some() && (touch || cfg.display) {
         die("--auto-touch-ms is mutually exclusive with --touch and --display");
+    }
+    if fingerprint && (touch || cfg.display || cfg.store.is_some() || image.is_some()) {
+        die("--fingerprint requires its own stdin and an in-memory applet device");
     }
     if tap_script.is_some() && !cfg.display {
         die("--taps drives the trusted display's pad — add --display");
@@ -246,7 +254,7 @@ fn main() {
     // The terminal is the only input the prompt has, so it is read once, here,
     // and handed to the device thread — two readers of stdin would race for the
     // same line.
-    let lines = (cfg.presence == PresenceMode::Terminal).then(|| {
+    let mut lines = (fingerprint || cfg.presence == PresenceMode::Terminal).then(|| {
         let (tx, rx) = mpsc::channel();
         std::thread::spawn(move || {
             for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -257,6 +265,10 @@ fn main() {
         });
         rx
     });
+
+    if fingerprint {
+        cfg.fingerprint = lines.take();
+    }
 
     if fido_port != 0 {
         let listener = bind(&host, fido_port, "fido");

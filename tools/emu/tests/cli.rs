@@ -115,6 +115,18 @@ fn flags_that_only_an_image_understands_need_one() {
 }
 
 #[test]
+fn the_reader_needs_exclusive_input_and_volatile_storage() {
+    for args in [
+        &["--fingerprint", "--touch"][..],
+        &["--fingerprint", "--display"],
+        &["--fingerprint", "--store", "absent.store"],
+        &["--fingerprint", "--image", "absent.elf"],
+    ] {
+        refuses(args, "--fingerprint requires");
+    }
+}
+
+#[test]
 fn the_pad_flags_need_the_display() {
     refuses(&["--taps-port", "7802"], "add --display");
 }

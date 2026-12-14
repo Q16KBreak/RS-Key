@@ -30,7 +30,8 @@ rsk-sdk = { path = "../../crates/rsk-sdk" }
 rsk-fs = { path = "../../crates/rsk-fs" }
 rsk-usb = { path = "../../crates/rsk-usb" }
 rsk-crypto = { path = "../../crates/rsk-crypto" }
-rsk-fido = { path = "../../crates/rsk-fido" }
+rsk-fido = { path = "../../crates/rsk-fido", features = ["biometrics"] }
+rsk-bio = { path = "../../crates/rsk-bio" }
 rsk-openpgp = { path = "../../crates/rsk-openpgp" }
 # The panel's own RSA generate: the sieve, the stepper it drives with a progress
 # tick, and the public-key DO its test reads the result back from. It is already
@@ -81,8 +82,6 @@ rp2350-emu = { git = "https://github.com/TheMaxMur/picoem", rev = "f1b0668dc22ef
 sha2 = { version = "0.10", features = ["compress"] }
 
 [dev-dependencies]
-# Read the imported biometric records with the service's production decoder.
-rsk-bio = { path = "../../crates/rsk-bio" }
 # device_tests.rs reads a slot back through rsk-otp's seal, which unseals only
 # into a Secret.
 rsk-secret = { path = "../../crates/rsk-secret" }
