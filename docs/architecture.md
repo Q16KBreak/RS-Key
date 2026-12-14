@@ -273,22 +273,7 @@ own. Shared records have explicit reset rules. The payload ring uses
 `sequential-storage`, while the authenticated directories and counter
 banks use their own journal formats.
 
-### Biometric records
-
-The optional service retains the experimental v1 payloads inside the main
-store. `0xC200` holds the directory generation and isolation flag, `0xC201`
-the reset marker and `0xC210`–`0xC21F` the 16 template bindings. A binding
-keeps its stage, generation, 16-byte ID and UTF-8 name. The legacy CRC-32
-detects format errors; the authenticated store protects the record. Only
-the final transition from pending to authorized makes a slot usable. A
-saved template left behind by a power cut cannot authorize a match.
-
-`0x1092` holds `[1, remaining, !remaining]` with a limit of eight attempts
-shared by HID and CCID. The service checks physical occupancy before
-matching and reads back the debit before starting identification. A lost
-reply cannot restore a retry. A current bound match or a verified PIN
-restores the budget. Missing or malformed state never refreshes it.
-Occupancy cannot distinguish a replacement in the same physical slot.
+See [biometric records and the shared retry budget](fpm583f/guide.md#biometric-records).
 
 ### Keys and credential IDs
 

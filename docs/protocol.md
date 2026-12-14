@@ -519,35 +519,7 @@ getAssertion/getNextAssertion walk, newest first. Equal creation times use
 descending storage-slot order. With more than 16 visible matches, the queue
 retains the newest 16; the first reply is the first entry in that same queue.
 
-An attached fingerprint reader adds CTAP `authenticatorBioEnrollment` (`0x09`,
-modality `1`). Detect **presence** of `options.bioEnroll` rather than testing
-its value: `false` means the reader is available for initial enrollment. Use
-clientPIN `0x09` with the **PIN** and `be` (`0x08` alone, no RP ID). Authenticate
-begin, capture, enumerate, rename and remove on the issuing channel. A template
-ID is 16 opaque bytes; friendly names are at most 64 UTF-8 bytes. Sensor info,
-modality and cancellation do not require a token. Only the enrolling channel
-can cancel that enrollment. No vendor sensor commands are exposed.
-
-On a reader build without a display or dedicated presence button, a fresh
-TOUCHOUT interrupt can supply UP for `authenticatorSelection`, credential
-creation, assertions and U2F presence checks. This is not a match: it grants
-no UV or token permissions. `UPNEEDED` signals that the input is armed.
-Cancellation and timeout end that wait; no touch is queued for another
-channel. Reset and device-management confirmations do not use this input.
-
-With an enrolled finger, use `uv:true` or request an RP-bound `mc`/`ga` token
-through clientPIN `0x06`. One fresh match can supply presence for that ceremony;
-it does not replace the display's RP confirmation. A silent `getAssertion`
-(`up:false`) may verify the token to filter credentials, but does not set UP,
-consume the touch or return `hmac-secret` output. The token cannot authorize
-enrollment or move between channels. When `largeBlobs` is advertised, a client
-may also request `lbw` alongside `mc` or `ga` (Windows requests `0x13`). After
-presence, only the requested `lbw` permission survives, not UP or UV. Each
-write to the shared blob array still requires the original channel, a valid
-fragment MAC and a live template binding. `lbw` alone is not a fingerprint grant.
-ClientPIN `0x07` reports the shared biometric retry budget. A successful
-host PIN verification can unblock it. With no reader attached the original
-button and PIN-pad protocols are unchanged.
+See [fingerprint CTAP commands, permissions and touch semantics](fpm583f/guide.md#ctap-interface).
 
 RS-Key implements:
 
