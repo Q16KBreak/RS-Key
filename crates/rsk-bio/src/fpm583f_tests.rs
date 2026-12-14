@@ -251,3 +251,107 @@ fn idle_release_rearms_after_the_warm_hold_and_next_reset_wakes_again() -> Resul
     assert_eq!(cycles.get(), 2);
     Ok(())
 }
+
+struct TouchClock {
+    now: Cell<u64>,
+    input: Cell<TouchState>,
+    waits: Cell<u32>,
+    cancel_at: Cell<Option<u64>>,
+    timeout: Cell<u32>,
+}
+
+impl TouchClock {
+    fn new() -> Self {
+        Self {
+            now: Cell::new(0),
+            input: Cell::new(TouchState::Quiet),
+            waits: Cell::new(0),
+            cancel_at: Cell::new(None),
+            timeout: Cell::new(30_000),
+        }
+    }
+}
+
+impl Runtime for &TouchClock {
+    type Error = Failure;
+    fn now_ms(&self) -> u64 {
+        self.now.get()
+    }
+    fn wait(&self) -> Result<(), Failure> {
+        self.now.set(self.now.get() + 1);
+        if self.cancel_at.get() == Some(self.now.get()) {
+            return Err(Failure::Unavailable);
+        }
+        Ok(())
+    }
+    fn fault(error: Failure) -> Failure {
+        error
+    }
+    fn touch(&self) -> Option<&dyn Touch<Failure>> {
+        Some(*self)
+    }
+}
+
+impl Touch<Failure> for TouchClock {
+    fn timeout_ms(&self) -> u32 {
+        self.timeout.get()
+    }
+    fn state(&self) -> TouchState {
+        self.input.get()
+    }
+    fn wait_for_rise(&self, deadline_ms: u64) -> Result<(), Failure> {
+        assert_eq!(self.input.get(), TouchState::Quiet);
+        assert!(self.now.get() < deadline_ms);
+        self.waits.set(self.waits.get() + 1);
+        self.input.set(TouchState::Held);
+        Ok(())
+    }
+}
+
+#[test]
+fn low_power_up_rearms_after_each_pulse_without_matching() {
+    let port = Port::default();
+    let commands = Rc::clone(&port.commands);
+    let clock = TouchClock::new();
+    let mut backend = Backend::new(port, &clock);
+    assert_eq!(backend.wait_touch(), Some(Ok(())));
+    assert_eq!(backend.module.phase(), Phase::Off);
+    assert_eq!(clock.waits.get(), 1);
+    assert_eq!(*commands.borrow(), [0x0203, 0x0135, 0x020c]);
+
+    // A hold cannot be consumed by the next prompt, even when it times out.
+    clock.timeout.set(50);
+    assert_eq!(backend.wait_touch(), Some(Err(Failure::Timeout)));
+    assert_eq!(clock.waits.get(), 1);
+    assert_eq!(commands.borrow().len(), 3);
+    commands.borrow_mut().clear();
+    clock.timeout.set(30_000);
+    clock.input.set(TouchState::Quiet);
+    assert_eq!(backend.wait_touch(), Some(Ok(())));
+    assert_eq!(clock.waits.get(), 2);
+    assert_eq!(*commands.borrow(), [0x0203, 0x0135, 0x020c]);
+}
+
+#[test]
+fn idle_edges_and_cancelled_rearm_are_not_consent() -> Result<(), Failure> {
+    let port = Port::default();
+    let cycles = Rc::clone(&port.cycles);
+    let clock = TouchClock::new();
+    let mut backend = Backend::new(port, &clock);
+    for ms in 0..500 {
+        clock.now.set(ms);
+        backend.maintain(ms)?;
+    }
+    assert_eq!(backend.module.phase(), Phase::Off);
+    assert_eq!(cycles.get(), 1);
+    clock.input.set(TouchState::Stale);
+    clock.cancel_at.set(Some(520));
+    assert_eq!(backend.wait_touch(), Some(Err(Failure::Unavailable)));
+    assert_eq!(cycles.get(), 2);
+    assert_eq!(clock.waits.get(), 0);
+    clock.input.set(TouchState::Quiet);
+    assert_eq!(backend.wait_touch(), Some(Ok(())));
+    assert_eq!(cycles.get(), 2);
+    assert_eq!(clock.waits.get(), 1);
+    Ok(())
+}

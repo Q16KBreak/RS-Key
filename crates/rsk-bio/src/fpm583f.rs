@@ -14,6 +14,24 @@ pub trait Runtime {
     fn now_ms(&self) -> u64;
     fn wait(&self) -> Result<(), Self::Error>;
     fn fault(error: Failure) -> Self::Error;
+    fn touch(&self) -> Option<&dyn Touch<Self::Error>> {
+        None
+    }
+}
+
+/// Only a new interrupt during `wait_for_rise` is evidence of presence.
+pub trait Touch<E> {
+    fn timeout_ms(&self) -> u32;
+    fn state(&self) -> TouchState;
+    fn wait_for_rise(&self, deadline_ms: u64) -> Result<(), E>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TouchState {
+    Quiet,
+    Held,
+    /// A pulse outside the current request exhausted the module's one-shot wake.
+    Stale,
 }
 
 // User-visible completions never wait for release or initiate a power cycle.
@@ -24,6 +42,7 @@ pub struct Backend<U, R> {
     runtime: R,
     warm_until: u64,
     feedback: Option<bool>,
+    primed: bool,
 }
 
 impl<U: SwitchedUart, R: Runtime> Backend<U, R> {
@@ -33,6 +52,7 @@ impl<U: SwitchedUart, R: Runtime> Backend<U, R> {
             runtime,
             warm_until: 0,
             feedback: None,
+            primed: false,
         }
     }
 
@@ -56,6 +76,31 @@ impl<U: SwitchedUart, R: Runtime> Backend<U, R> {
             self.runtime.wait()?;
         }
         self.module.start(operation).map_err(R::fault)
+    }
+
+    fn presence(&mut self, deadline: u64) -> Result<(), R::Error> {
+        loop {
+            self.runtime.wait()?;
+            let now = self.runtime.now_ms();
+            if now >= deadline {
+                return Err(R::fault(Failure::Timeout));
+            }
+            // A blocking UP request owns the worker; advance any pending drain
+            // and ordinary sleep here instead of waiting for the idle task.
+            self.warm_until = 0;
+            self.maintain(now)?;
+            if self.module.phase() == Phase::Off && self.primed {
+                let touch = self
+                    .runtime
+                    .touch()
+                    .ok_or_else(|| R::fault(Failure::Unavailable))?;
+                if touch.state() == TouchState::Quiet {
+                    touch.wait_for_rise(deadline)?;
+                    self.primed = false;
+                    return Ok(());
+                }
+            }
+        }
     }
 
     fn erase(&mut self, op: impl FnOnce(u64, u64) -> Operation) -> Result<(), R::Error> {
@@ -82,6 +127,11 @@ impl<U: SwitchedUart, R: Runtime> Backend<U, R> {
 }
 
 impl<U: SwitchedUart, R: Runtime> ManagedSensor for Backend<U, R> {
+    fn wait_touch(&mut self) -> Option<Result<(), R::Error>> {
+        let timeout = self.runtime.touch()?.timeout_ms();
+        Some(self.presence(self.runtime.now_ms().saturating_add(u64::from(timeout))))
+    }
+
     fn remove(&mut self, slot: u16) -> Result<(), R::Error> {
         let slot = Slot::new(slot).map_err(|e| R::fault(Failure::Protocol(e)))?;
         self.erase(|now, deadline| Operation::remove(slot, now, deadline))
@@ -97,6 +147,12 @@ impl<U: SwitchedUart, R: Runtime> ManagedSensor for Backend<U, R> {
 
     fn maintain(&mut self, now_ms: u64) -> Result<(), R::Error> {
         if self.module.phase() == Phase::Off {
+            if let Some(touch) = self.runtime.touch() {
+                let input = touch.state();
+                if input != TouchState::Held && (!self.primed || input == TouchState::Stale) {
+                    self.module.wake(now_ms).map_err(R::fault)?;
+                }
+            }
             return Ok(());
         }
         if self.module.ready() {
@@ -113,6 +169,7 @@ impl<U: SwitchedUart, R: Runtime> ManagedSensor for Backend<U, R> {
             }
         }
         self.module.poll(now_ms).map_err(R::fault)?;
+        self.primed = self.module.phase() == Phase::Off;
         Ok(())
     }
 }

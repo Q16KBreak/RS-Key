@@ -439,7 +439,7 @@ fn enforce_pin<S: Storage, R: Rng>(
         // (mirrors makeCredential): PIN set → PIN_INVALID, unset → PIN_NOT_SET — the
         // code a selection-managing platform reads to move on to PIN entry.
         Some(&[]) => {
-            ctx.require_presence(crate::Confirm::titled("Use this key?"))?;
+            ctx.require_up(crate::Confirm::titled("Use this key?"))?;
             Err(if ctx.fs.exists(EF_PIN) {
                 CtapError::PinInvalid
             } else {

@@ -96,7 +96,11 @@ impl<S: Storage, R: Rng> Ctx<'_, S, R> {
     /// status code: a `CTAPHID_CANCEL` aborts with `KEEPALIVE_CANCEL`, any
     /// other non-confirmation (timeout, decline) with `OPERATION_DENIED`.
     pub fn require_presence(&mut self, confirm: Confirm<'_>) -> Result<(), CtapError> {
-        match self.presence.request_ceremony(confirm) {
+        Self::presence_result(self.presence.request_ceremony(confirm))
+    }
+
+    fn presence_result(result: Presence) -> Result<(), CtapError> {
+        match result {
             Presence::Confirmed => Ok(()),
             Presence::Cancelled => Err(CtapError::KeepAliveCancel),
             Presence::Timeout | Presence::Declined => Err(CtapError::OperationDenied),

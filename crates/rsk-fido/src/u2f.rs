@@ -110,7 +110,8 @@ fn u2f_interaction<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>, confirm: crate::Conf
             (!owes_card || ctx.check_user_presence(confirm))
                 && crate::clientpin::builtin_uv(ctx).is_ok()
         }
-        _ => ctx.check_user_presence(confirm),
+        U2fGate::Presence => ctx.request_up(confirm) == crate::Presence::Confirmed,
+        U2fGate::Disabled => false,
     }
 }
 

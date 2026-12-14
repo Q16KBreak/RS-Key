@@ -222,8 +222,8 @@ function = "pin_gate"
 op = "UseAcfg"
 
 [[outcome_producer]]
-file = "crates/rsk-fido/src/state.rs"
-function = "verify_token"
+file = "crates/rsk-fido/src/fingerprint/policy.rs"
+function = "reader_channel_mismatch"
 disposition = "out-of-scope"
 column = "fingerprint-fpm583f"
 why = "the additional rejection checks the channel of a BE or fingerprint token; alpha has no channel or UV-method field"

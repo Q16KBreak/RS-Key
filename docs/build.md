@@ -118,6 +118,14 @@ switch**, not the module's power input. The board and module need a common
 ground and compatible I/O levels. No LED, button or display pin can share
 GP0–GP3. A stored LED override pointing there falls back to the build pin.
 
+Keep the touch detector's separate supply powered when the main module rail
+is off. GP2 is an active-high input without internal pulls. Unless a display
+or a dedicated presence button is configured, the Secure worker arms GP2
+for ordinary FIDO presence. At startup and after a standby touch it probes
+the reader, checks for finger release, requests ordinary sleep and waits for
+low TOUCHOUT before isolating UART and switching off VCC. A pulse outside a
+prompt requires rearming but cannot authorize a later request.
+
 ```sh
 nix develop -c env FLASH_SIZE=2M KVMAIN=896K bash scripts/build.sh --features fingerprint-fpm583f
 ```

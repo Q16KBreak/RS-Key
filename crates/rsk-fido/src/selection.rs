@@ -12,10 +12,7 @@ use crate::{Ctx, Presence, Rng};
 
 /// `authenticatorSelection`: wait for a touch, then reply with only the status byte.
 pub fn selection<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>) -> CtapResult {
-    match ctx
-        .presence
-        .request_ceremony(crate::Confirm::titled("Use this key?"))
-    {
+    match ctx.request_up(crate::Confirm::titled("Use this key?")) {
         Presence::Confirmed => Ok(0),
         Presence::Timeout => Err(CtapError::UserActionTimeout),
         Presence::Declined => Err(CtapError::OperationDenied),

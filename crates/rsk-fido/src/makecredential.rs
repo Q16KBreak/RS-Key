@@ -593,7 +593,7 @@ fn enforce_pin<S: Storage, R: Rng>(
         // A platform managing device selection (e.g. Chrome) advances from this
         // touch to PIN entry off PIN_INVALID; PIN_AUTH_INVALID strands the ceremony.
         Some(&[]) => {
-            ctx.require_presence(crate::Confirm::titled("Use this key?"))?;
+            ctx.require_up(crate::Confirm::titled("Use this key?"))?;
             Err(if pin_set {
                 CtapError::PinInvalid
             } else {

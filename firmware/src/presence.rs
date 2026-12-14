@@ -278,7 +278,7 @@ pub fn set_cancel_requested(requested: bool) {
 pub fn cancel_requested() -> bool {
     ARBITER.cancel_requested()
 }
-#[cfg(feature = "display")]
+#[cfg(any(feature = "display", feature = "fingerprint-fpm583f"))]
 pub fn presence_timeout_ms() -> u32 {
     ARBITER.timeout_ms()
 }

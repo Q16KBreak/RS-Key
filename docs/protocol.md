@@ -528,6 +528,13 @@ ID is 16 opaque bytes; friendly names are at most 64 UTF-8 bytes. Sensor info,
 modality and cancellation do not require a token. Only the enrolling channel
 can cancel that enrollment. No vendor sensor commands are exposed.
 
+On a reader build without a display or dedicated presence button, a fresh
+TOUCHOUT interrupt can supply UP for `authenticatorSelection`, credential
+creation, assertions and U2F presence checks. This is not a match: it grants
+no UV or token permissions. `UPNEEDED` signals that the input is armed.
+Cancellation and timeout end that wait; no touch is queued for another
+channel. Reset and device-management confirmations do not use this input.
+
 With an enrolled finger, use `uv:true` or request an RP-bound `mc`/`ga` token
 through clientPIN `0x06`. One fresh match can supply presence for that ceremony;
 it does not replace the display's RP confirmation. A silent `getAssertion`

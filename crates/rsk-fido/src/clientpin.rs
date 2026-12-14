@@ -38,7 +38,7 @@ use crate::cose::cose_key_ecdh;
 use crate::error::{CtapError, CtapResult};
 use crate::journal;
 use crate::seed::{clear_ppuat, ensure_ppuat, migrate_keydev_pin};
-use crate::state::{PERM_ACFG, PERM_BE, PERM_GA, PERM_LBW, PERM_MC, PERM_PCMR};
+use crate::state::{PERM_ACFG, PERM_BE, PERM_GA, PERM_MC, PERM_PCMR};
 use crate::{Ctx, PinEntry, Rng, UserPresence};
 
 pub(crate) const PIN_FILE_LEN: usize = 35; // retries(1) + len(1) + format(1) + verifier(32)
@@ -149,10 +149,12 @@ pub fn client_pin<S: Storage, R: Rng>(
         0x3 => set_pin(ctx, &req, proto, out),
         0x4 => change_pin(ctx, &req, proto, out),
         CP_GET_PIN_TOKEN | CP_GET_PIN_UV_TOKEN_USING_PIN => get_pin_token(ctx, &req, proto, out),
-        0x6 if ctx.state.has_reader() || ctx.presence.uv_available() => {
-            get_uv_token(ctx, &req, proto, out)
-        }
-        0x7 if ctx.state.has_reader() || ctx.presence.uv_available() => get_uv_retries(ctx, out),
+        #[cfg(any(test, feature = "biometrics"))]
+        0x6 if ctx.state.has_reader() => get_uv_token(ctx, &req, proto, out),
+        #[cfg(any(test, feature = "biometrics"))]
+        0x7 if ctx.state.has_reader() => ctx.reader_retries(out),
+        0x6 if ctx.presence.uv_available() => get_uv_token(ctx, &req, proto, out),
+        0x7 if ctx.presence.uv_available() => get_uv_retries(ctx, out),
         _ => Err(CtapError::InvalidSubcommand),
     }
 }
@@ -358,11 +360,11 @@ fn get_pin_token<S: Storage, R: Rng>(
         if req.permissions == 0 {
             return Err(CtapError::InvalidParameter);
         }
-        if permissions & PERM_BE != 0
-            && (!ctx.state.has_reader()
-                || req.permissions != u64::from(PERM_BE)
-                || req.rp_id.is_some())
-        {
+        if permissions & PERM_BE != 0 {
+            #[cfg(any(test, feature = "biometrics"))]
+            ctx.state
+                .check_enrollment_permission(req.permissions, req.rp_id)?;
+            #[cfg(not(any(test, feature = "biometrics")))]
             return Err(CtapError::UnauthorizedPermission);
         }
         if permissions & PERM_PCMR != 0 && permissions != PERM_PCMR {
@@ -420,9 +422,7 @@ fn get_pin_token<S: Storage, R: Rng>(
     }
 
     #[cfg(any(test, feature = "biometrics"))]
-    if ctx.state.has_reader() {
-        rsk_bio::restore_after_pin(ctx.fs).map_err(crate::fingerprint::store_error)?;
-    }
+    ctx.restore_reader_retries()?;
     // The legacy getPinToken (0x05) grants the fixed mc|ga permission set; the
     // permissions-based variant (0x09) uses exactly what was requested.
     let permissions = if req.subcommand == CP_GET_PIN_TOKEN {
@@ -471,8 +471,11 @@ fn issue_token<S: Storage, R: Rng>(
         ctx.state.reset_pin_uv_auth_token(ctx.rng);
         // Only a fresh fingerprint on an RP-bound token can carry UP. A
         // display still owes the RP disclosure (UvOutcome::needs_confirm).
-        ctx.state
-            .begin_using_token(method.is_fingerprint() && rp_id.is_some(), ctx.now_ms);
+        #[cfg(any(test, feature = "biometrics"))]
+        let present = method.is_fingerprint() && rp_id.is_some();
+        #[cfg(not(any(test, feature = "biometrics")))]
+        let present = false;
+        ctx.state.begin_using_token(present, ctx.now_ms);
         ctx.state.paut.uv_method = method;
         ctx.state.paut.permissions = permissions;
         match rp_id {
@@ -539,22 +542,9 @@ fn get_uv_token<S: Storage, R: Rng>(
     // `builtin_uv` re-checks readiness for its other caller (makeCredential /
     // getAssertion), which reaches it without passing through here.
     builtin_uv_ready(ctx)?;
-    if ctx.state.has_reader() {
-        // Windows requests mc | ga | lbw even for a plain registration. Only
-        // allow lbw alongside a passkey permission when largeBlobs is offered.
-        let passkey = PERM_MC | PERM_GA;
-        let allowed = if crate::consts::LARGE_BLOB_EXT {
-            passkey
-        } else {
-            passkey | PERM_LBW
-        };
-        if permissions & passkey == 0
-            || req.permissions & !u64::from(allowed) != 0
-            || req.rp_id.is_none_or(str::is_empty)
-        {
-            return Err(CtapError::UnauthorizedPermission);
-        }
-    }
+    #[cfg(any(test, feature = "biometrics"))]
+    ctx.state
+        .check_reader_permissions(req.permissions, req.rp_id)?;
     consent_for_permissions(ctx, permissions)?;
     let method = ceremony_uv(ctx)?.method;
 
@@ -600,10 +590,15 @@ impl UvOutcome {
     pub fn token<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>) -> Result<Self, CtapError> {
         let method = ctx.state.paut.uv_method;
         #[cfg(any(test, feature = "biometrics"))]
-        crate::fingerprint::check_token_binding(ctx)?;
+        let up_collected = {
+            crate::fingerprint::check_token_binding(ctx)?;
+            method.is_fingerprint() && ctx.state.user_present()
+        };
+        #[cfg(not(any(test, feature = "biometrics")))]
+        let up_collected = false;
         Ok(Self {
             uv: true,
-            up_collected: method.is_fingerprint() && ctx.state.user_present(),
+            up_collected,
             method,
         })
     }
@@ -654,16 +649,8 @@ pub(crate) fn builtin_uv_step<S: Storage, R: Rng>(
 
 fn ceremony_uv<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>) -> Result<UvOutcome, CtapError> {
     #[cfg(any(test, feature = "biometrics"))]
-    if ctx.state.has_reader() {
-        if rsk_bio::configured(ctx.fs).map_err(crate::fingerprint::store_error)? {
-            return Ok(UvOutcome {
-                method: crate::uvm::Method::Fingerprint(crate::fingerprint::verify(ctx)?),
-                ..UvOutcome::BUILTIN
-            });
-        }
-        if !ctx.presence.uv_available() {
-            return Err(CtapError::NotAllowed);
-        }
+    if let Some(outcome) = ctx.reader_uv()? {
+        return Ok(outcome);
     }
     builtin_uv(ctx)?;
     Ok(UvOutcome::BUILTIN)
@@ -673,9 +660,7 @@ pub(crate) fn ceremony_uv_enabled<S: Storage, R: Rng>(
     ctx: &mut Ctx<S, R>,
 ) -> Result<bool, CtapError> {
     #[cfg(any(test, feature = "biometrics"))]
-    if ctx.state.has_reader()
-        && rsk_bio::configured(ctx.fs).map_err(crate::fingerprint::store_error)?
-    {
+    if ctx.reader_enrolled()? == Some(true) {
         return ctx.fs.try_exists(EF_PIN).map_err(|_| CtapError::Other);
     }
     Ok(builtin_uv_enabled(ctx.fs, ctx.presence))
@@ -777,16 +762,6 @@ fn perform_builtin_uv<S: Storage, R: Rng>(
 /// same EF_PIN as clientPIN and shares its counter, so this mirrors getPINRetries
 /// (response key 0x05 `uvRetries`, plus 0x04 `powerCycleState` while soft-locked).
 fn get_uv_retries<S: Storage, R: Rng>(ctx: &mut Ctx<S, R>, out: &mut [u8]) -> CtapResult {
-    #[cfg(any(test, feature = "biometrics"))]
-    if ctx.state.has_reader() {
-        let n = rsk_bio::retries(ctx.fs)
-            .map_err(crate::fingerprint::store_error)?
-            .unwrap_or(0);
-        return encode(out, |e| {
-            e.map(1)?.u8(5)?.u8(n)?;
-            Ok(())
-        });
-    }
     let retries = pin_retries(ctx);
     let pc = ctx.state.needs_power_cycle;
     let len = encode(out, |e| {

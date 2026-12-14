@@ -275,6 +275,13 @@ key. Omit `--enroll` to use an existing finger. The same local relying party
 as the emulator test verifies registration and two fresh assertions without
 PIN fallback. Times include the operator's touch, not just sensor latency.
 
+To test the low-power input without creating anything, replace `--enroll`
+with `--presence`. Leave the reader untouched for the cancellation check,
+then tap and lift once at each of three `UPNEEDED` prompts. Try an unenrolled
+finger. This uses `authenticatorSelection` and checks that UV retries stay
+unchanged. Repeat with a finger initially resting on the reader: release it
+before the first prompt and confirm that only a new touch succeeds.
+
 ### TrustZone on hardware
 
 `tests/108_trustzone_hardware.py` builds disposable diagnostics in a

@@ -12,6 +12,7 @@ use crate::{CtapError, Ctx, Rng, clientpin};
 
 #[path = "bio_enrollment.rs"]
 mod enrollment;
+mod policy;
 pub(crate) use enrollment::enroll;
 
 /// Uses the same uptime as the worker's command stamp. Waiting yields to USB;
@@ -28,7 +29,7 @@ pub struct Reader {
     interaction: &'static dyn Interaction,
     samples: u8,
     pending: Option<(Channel, Pending)>,
-    pub(crate) token_channel: u32,
+    token_channel: u32,
 }
 
 impl Reader {
@@ -73,6 +74,18 @@ impl Reader {
             sensor.maintain(now)?;
         }
         Ok(())
+    }
+
+    pub(crate) fn wait_touch(&mut self) -> Option<crate::Presence> {
+        let Some(sensor) = self.service.idle() else {
+            return Some(crate::Presence::Declined);
+        };
+        Some(match sensor.wait_touch()? {
+            Ok(()) => crate::Presence::Confirmed,
+            Err(CtapError::KeepAliveCancel) => crate::Presence::Cancelled,
+            Err(CtapError::UserActionTimeout) => crate::Presence::Timeout,
+            Err(_) => crate::Presence::Declined,
+        })
     }
 
     fn check(&self, now_ms: &mut u64, deadline: u64) -> Result<(), CtapError> {
