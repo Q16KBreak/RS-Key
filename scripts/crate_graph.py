@@ -81,7 +81,7 @@ TIERS = [
     ),
     (
         "SHARED RECORDS / UI",
-        "a codec more than one applet reads",
+        "records and services shared across applets",
         "#2F7E75",
         [
             "rsk-phy",
@@ -93,6 +93,7 @@ TIERS = [
             "rsk-bip39",
             "rsk-slip39",
             "rsk-bench",
+            "rsk-bio",
         ],
     ),
     ("TRANSPORTS / STORAGE", "USB and sensor framing, the flash filesystem", "#2F7E75",
@@ -251,8 +252,10 @@ def notes(members, edges, gated):
         )
         for parents, crates in sorted(reach.items(), key=lambda kv: kv[1])
     ]
-    mark = "† not linked by the default image: " + " · ".join(sorted(gated))
-    return sideways, head, allow, [(mark, mark)]
+    # Keep the legend with the first crate, then wrap between crate names.
+    legend = "† not linked by the default image: "
+    mark = [legend + c if i == 0 else c for i, c in enumerate(sorted(gated))]
+    return sideways, head, allow, [(c, c) for c in mark]
 
 
 # 11px in the chip's mono stack advances ~6.6px; the pad keeps the widest name
@@ -304,8 +307,7 @@ NOTE_BUDGET = 108
 def break_at_commas(plain, markup):
     """One `crates ← a, b, …` note too long for a line, broken after its commas.
 
-    Only the allowlist grows with the workspace: every crate that takes a secret
-    joins the bottom tier's parent list, so that list outruns the card first.
+    Every crate that takes a secret joins the bottom tier's parent list.
     """
     head_plain, _, rest = plain.partition(" ← ")
     head_markup = markup.partition(" ← ")[0]
@@ -370,7 +372,7 @@ def render(members, edges, firm):
             )
         y += 26
     note_y = y + 4
-    note_lines = wrap(head, " ") + wrap(allow, "   ·   ") + wrap(mark, " ")
+    note_lines = wrap(head, " ") + wrap(allow, "   ·   ") + wrap(mark, " · ")
     height = note_y + 18 * len(note_lines) + 40
     svg = [
         "<!-- SPDX-License-Identifier: AGPL-3.0-only -->",

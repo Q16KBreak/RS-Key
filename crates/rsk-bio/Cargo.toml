@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright (C) 2026 RS-Key contributors
+
+[package]
+name = "rsk-bio"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[features]
+fpm583f = ["dep:rsk-fpm583f"]
+
+[dependencies]
+rsk-fpm583f = { path = "../rsk-fpm583f", optional = true }
+
+[dev-dependencies]
+rsk-fpm583f = { path = "../rsk-fpm583f" }

@@ -13,6 +13,11 @@ pub(crate) const QUERY_INTERVAL_MS: u64 = 200;
 pub struct Inventory(u128);
 
 impl Inventory {
+    /// Bit n is set exactly when physical slot n was occupied during the scan.
+    pub fn mask(self) -> u128 {
+        self.0
+    }
+
     pub fn contains(self, slot: Slot) -> bool {
         self.0 & (1 << slot.id()) != 0
     }
