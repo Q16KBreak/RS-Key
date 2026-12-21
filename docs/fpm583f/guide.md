@@ -32,10 +32,10 @@ decision to sign you in.
 If the reader's first capture window closes before you touch it, press and
 hold the enrolled finger while the client is still waiting. You do not need
 to restart the request. After a mismatch, lift your finger during the red
-light and wait for blue before trying again. The key allows up to three
-scans in the same 30-second request. Each mismatch costs one of the eight
-shared retries. If they run out, verify your PIN to re-enable fingerprint
-sign-in.
+light. The platform decides whether to prompt for another scan or switch
+to PIN. Wait for blue before trying again. Each mismatch costs one of the
+eight shared retries. If they run out, verify your PIN to re-enable
+fingerprint sign-in.
 
 With `alwaysUv` enabled, only a configured on-device PIN pad keeps U2F
 available. A fingerprint does not replace that PIN prompt.
@@ -110,9 +110,9 @@ may also request `lbw` alongside `mc` or `ga` (Windows requests `0x13`). After
 presence, only the requested `lbw` permission survives, not UP or UV. Each
 write to the shared blob array still requires the original channel, a valid
 fragment MAC and a live template binding. `lbw` alone is not a fingerprint grant.
-`preferredPlatformUvAttempts` remains one: the key handles retries itself.
-Three misses return `UV_INVALID`, or `UV_BLOCKED` as soon as the shared
-budget runs out. ClientPIN `0x07` reports the remaining budget. A successful
+The key omits `preferredPlatformUvAttempts` and reports each mismatch as
+`UV_INVALID`, or `UV_BLOCKED` when the shared budget runs out. The platform
+can query ClientPIN `0x07` for the remaining budget between scans. A successful
 host PIN verification can unblock it. With no reader attached the original
 button and PIN-pad protocols are unchanged.
 

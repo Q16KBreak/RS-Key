@@ -55,7 +55,9 @@ fn discovery_and_cbor_validation_require_a_reader() {
 fn check_options(a: &mut Authr, active: bool) {
     let info = a.get_info();
     assert_ok(&info);
-    assert!(int_map_keys(&info.body).contains(&0x12));
+    let keys = int_map_keys(&info.body);
+    assert!(!keys.contains(&0x11));
+    assert!(keys.contains(&0x12));
     let mut d = field_at(&info.body, 4).unwrap();
     let mut flags = Vec::new();
     for _ in 0..d.map().unwrap().unwrap() {
@@ -230,21 +232,29 @@ fn enrollment_and_verification_permissions_are_disjoint() {
 }
 
 #[test]
-fn fingerprint_retries_stay_inside_one_request() {
-    for misses in 0..=2 {
-        let (mut a, clock) = enrolled();
-        let req = client_pin(false, u64::from(PERM_GA), Some("example.com"));
-        clock.misses.set(misses);
-        let start = a.clock + 1000;
-        clock.now.set(start);
-        assert_ok(&a.send(CTAP_CLIENT_PIN, &req));
-        assert_eq!(clock.red.get(), misses);
-        assert_eq!(clock.idle.get(), misses != 0);
-        assert_eq!(clock.now.get() - start, u64::from(misses) * 1001 + 1);
-        assert_eq!(clock.feedback.get(), Some(true));
-        assert_eq!(rsk_bio::retries(&mut a.fs), Ok(Some(rsk_bio::MAX_RETRIES)));
-        assert!(a.state.user_present());
-    }
+fn platform_sees_each_miss_before_the_red_pulse_finishes() {
+    let (mut a, clock) = enrolled();
+    let req = client_pin(false, u64::from(PERM_GA), Some("example.com"));
+    clock.misses.set(1);
+    let start = a.clock + 1000;
+    clock.now.set(start);
+    assert_eq!(
+        a.send(CTAP_CLIENT_PIN, &req).status,
+        CtapError::UvInvalid.as_u8()
+    );
+    assert_eq!(clock.now.get(), start + 1);
+    assert_eq!(clock.feedback.get(), Some(false));
+    assert_eq!(rsk_bio::retries(&mut a.fs), Ok(Some(7)));
+
+    // Authr::send advances its command stamp by one second. Retry after 100 ms.
+    a.clock = clock.now.get() + 100 - 1000;
+    clock.now.set(a.clock + 1000);
+    assert_ok(&a.send(CTAP_CLIENT_PIN, &req));
+    assert!(clock.idle.get());
+    assert_eq!(clock.now.get(), start + 1002);
+    assert_eq!(clock.feedback.get(), Some(true));
+    assert_eq!(rsk_bio::retries(&mut a.fs), Ok(Some(rsk_bio::MAX_RETRIES)));
+    assert!(a.state.user_present());
 }
 
 #[test]
@@ -252,11 +262,12 @@ fn fingerprint_retries_stop_at_the_shared_limit() {
     let (mut a, clock) = enrolled();
     let req = client_pin(false, u64::from(PERM_GA), Some("example.com"));
     clock.misses.set(8);
-    for (error, remaining) in [
-        (CtapError::UvInvalid, 5),
-        (CtapError::UvInvalid, 2),
-        (CtapError::UvBlocked, 0),
-    ] {
+    for remaining in (0..8).rev() {
+        let error = if remaining == 0 {
+            CtapError::UvBlocked
+        } else {
+            CtapError::UvInvalid
+        };
         clock.now.set(a.clock + 1000);
         assert_eq!(a.send(CTAP_CLIENT_PIN, &req).status, error.as_u8());
         assert_eq!(clock.red.get(), 8 - remaining);
@@ -270,8 +281,15 @@ fn fingerprint_retry_respects_cancellation_and_original_deadline() {
         let (mut a, clock) = enrolled();
         let req = client_pin(false, u64::from(PERM_GA), Some("example.com"));
         clock.misses.set(1);
-        clock.cancel_on_red.set(cancel);
-        clock.now.set(a.clock + 1000 + rsk_bio::SESSION_MS - 100);
+        clock.now.set(a.clock + 1000);
+        assert_eq!(
+            a.send(CTAP_CLIENT_PIN, &req).status,
+            CtapError::UvInvalid.as_u8()
+        );
+        clock.cancelled.set(cancel);
+        clock
+            .now
+            .set(a.clock + 1000 + if cancel { 0 } else { rsk_bio::SESSION_MS });
         let expected = if cancel {
             CtapError::KeepAliveCancel
         } else {
@@ -287,7 +305,7 @@ fn fingerprint_retry_respects_cancellation_and_original_deadline() {
 fn only_an_rp_bound_fingerprint_carries_fresh_presence_on_its_own_channel() {
     let (mut a, clock) = enrolled();
     let req = client_pin(false, u64::from(PERM_GA), Some("example.com"));
-    clock.misses.set(3);
+    clock.misses.set(1);
     clock.now.set(a.clock + 1000);
     assert_eq!(
         a.send(CTAP_CLIENT_PIN, &req).status,

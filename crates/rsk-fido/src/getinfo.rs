@@ -133,7 +133,7 @@ fn write_info<W: Write>(
     let builtin_uv = reader || verification.pad;
     enc.map(
         23 + u64::from(!LARGE_BLOB_EXT)
-            + 2 * u64::from(reader)
+            + u64::from(reader)
             + u64::from(enc_identifier.is_some())
             + u64::from(enc_cred_store_state.is_some()),
     )?;
@@ -317,8 +317,7 @@ fn write_info<W: Write>(
     enc.u8(0x10)?.u8(MAX_MIN_PIN_RPIDS as u8)?;
 
     if reader {
-        // One platform request; the reader handles retries within that request.
-        enc.u8(0x11)?.u8(1)?;
+        // Leave preferredPlatformUvAttempts to the platform; report only modality.
         enc.u8(0x12)?
             .u8(if verification.pad { 0x06 } else { 0x02 })?;
     }

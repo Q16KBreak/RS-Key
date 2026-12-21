@@ -15,7 +15,6 @@ mod enrollment;
 mod policy;
 pub(crate) use enrollment::enroll;
 
-const VERIFY_ATTEMPTS: u8 = 3;
 const RETRY_FEEDBACK_MS: u64 = 1_000;
 
 /// Uses the same uptime as the worker's command stamp. Waiting yields to USB;
@@ -33,6 +32,7 @@ pub struct Reader {
     samples: u8,
     pending: Option<(Channel, Pending)>,
     token_channel: u32,
+    red_until_ms: u64,
 }
 
 impl Reader {
@@ -46,6 +46,7 @@ impl Reader {
             interaction,
             pending: None,
             token_channel: 0,
+            red_until_ms: 0,
         }
     }
 
@@ -67,12 +68,10 @@ impl Reader {
         }
     }
 
-    fn retry_feedback(&mut self, now_ms: &mut u64, deadline: u64) -> Result<(), CtapError> {
-        self.feedback(false);
-        let until = now_ms.saturating_add(RETRY_FEEDBACK_MS);
-        // The worker owns the reader, so drive the queued red light here before
-        // the next inventory can supersede it. Identification waits for lift.
-        while *now_ms < until {
+    fn finish_feedback(&mut self, now_ms: &mut u64, deadline: u64) -> Result<(), CtapError> {
+        // Report the miss immediately. Only a fast follow-up request needs to
+        // wait for the remaining red pulse before inventory supersedes it.
+        while *now_ms < self.red_until_ms {
             self.maintain()?;
             self.interaction.wait();
             self.check(now_ms, deadline)?;
@@ -206,29 +205,25 @@ pub(crate) fn verify<S: Storage, R: Rng>(
         .as_mut()
         .ok_or(CtapError::NotAllowed)?;
     let deadline = ctx.now_ms.saturating_add(rsk_bio::SESSION_MS);
-    let mut attempts = VERIFY_ATTEMPTS;
-    let result = loop {
-        reader.check(&mut ctx.now_ms, deadline)?;
-        // Reconcile and debit the shared budget before every identification.
-        reader
-            .service
-            .verify(owner, ctx.now_ms, deadline)
-            .map_err(sensor_error)?;
-        match reader.finish(ctx.fs, owner, &mut ctx.now_ms, deadline) {
-            Ok(Event::Matched(binding)) => break live_pin(ctx).map(|()| binding),
-            Ok(Event::NoMatch) => match rsk_bio::retries(ctx.fs) {
-                Ok(Some(0)) => break Err(CtapError::UvBlocked),
-                Ok(Some(_)) if attempts > 1 => {
-                    attempts -= 1;
-                    reader.retry_feedback(&mut ctx.now_ms, deadline)?;
-                }
-                Ok(Some(_)) => break Err(CtapError::UvInvalid),
-                Ok(None) => break Err(CtapError::IntegrityFailure),
-                Err(e) => break Err(store_error(e)),
-            },
-            Ok(_) => break Err(CtapError::IntegrityFailure),
-            Err(e) => break Err(e),
+    reader.check(&mut ctx.now_ms, deadline)?;
+    reader.finish_feedback(&mut ctx.now_ms, deadline)?;
+    reader
+        .service
+        .verify(owner, ctx.now_ms, deadline)
+        .map_err(sensor_error)?;
+    let result = match reader.finish(ctx.fs, owner, &mut ctx.now_ms, deadline) {
+        Ok(Event::Matched(binding)) => live_pin(ctx).map(|()| binding),
+        Ok(Event::NoMatch) => {
+            reader.red_until_ms = ctx.now_ms.saturating_add(RETRY_FEEDBACK_MS);
+            Err(match rsk_bio::retries(ctx.fs) {
+                Ok(Some(0)) => CtapError::UvBlocked,
+                Ok(Some(_)) => CtapError::UvInvalid,
+                Ok(None) => CtapError::IntegrityFailure,
+                Err(e) => store_error(e),
+            })
         }
+        Ok(_) => Err(CtapError::IntegrityFailure),
+        Err(e) => Err(e),
     };
     if let Some(reader) = &mut ctx.state.fingerprint {
         reader.feedback(result.is_ok());

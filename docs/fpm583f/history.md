@@ -3,6 +3,10 @@
 
 # FPM583F build history
 
+- **Platform retries.** Report each mismatch before the next scan and leave
+  retry prompts to the platform. **bcdDevice → 0x0C0C.**
+- **Internal retries.** Allow three scans in one verification request.
+  **bcdDevice → 0x0C0B.**
 - **Low-power presence.** Tap the unlit FPM583F instead of BOOTSEL for
   ordinary FIDO presence. Only a fresh touch during the prompt counts. No
   fingerprint match or biometric retry is needed for this gesture. Reset,
