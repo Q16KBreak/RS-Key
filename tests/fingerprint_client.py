@@ -94,20 +94,21 @@ def emulator(binary):
             Thread(target=read_prompts, daemon=True).start()
             descriptor = HidDescriptor("tcp", 0x1209, 1, 64, 64, "RS-Key emulator", None)
             with ThreadPoolExecutor(max_workers=1) as client:
-                def touch(prompt, operation, finger="index"):
+                def touch(prompt, operation, finger="index", *retries):
                     task = client.submit(operation)
                     task.add_done_callback(lambda _: prompts.put("completed"))
-                    answer = prompts.get(timeout=10)
-                    if answer == "completed":
-                        task.result()
-                        raise AssertionError("operation reused an earlier touch")
-                    assert answer == f"fingerprint: {prompt}", answer
-                    if isinstance(finger, Event):
-                        finger.set()
-                    else:
-                        proc.stdin.write(finger + "\n")
-                        proc.stdin.flush()
-                    assert prompts.get(timeout=10) == "completed", "unexpected second prompt"
+                    for sample in (finger, *retries):
+                        answer = prompts.get(timeout=10)
+                        if answer == "completed":
+                            task.result()
+                            raise AssertionError("operation completed without the expected touch")
+                        assert answer == f"fingerprint: {prompt}", answer
+                        if isinstance(sample, Event):
+                            sample.set()
+                        else:
+                            proc.stdin.write(sample + "\n")
+                            proc.stdin.flush()
+                    assert prompts.get(timeout=10) == "completed", "unexpected extra prompt"
                     return task.result()
 
                 device = CtapHidDevice(descriptor, Reports(address))
@@ -251,15 +252,21 @@ def mismatch(device, ccid, touch):
     pin = ClientPin(Ctap2(device))
     card = ClientPin(Ctap2(ccid))
     before = pin.get_uv_retries()
+
+    def verify():
+        return pin.get_uv_token(ClientPin.PERMISSION.GET_ASSERTION, RP)
+
+    assert touch("identify", verify, "other", "other", "index")
+    assert card.get_uv_retries() == before
     with refused(CtapError.ERR.UV_INVALID):
-        touch("identify", lambda: pin.get_uv_token(ClientPin.PERMISSION.GET_ASSERTION, RP), "other")
-    assert card.get_uv_retries() == before - 1
+        touch("identify", verify, "other", "other", "other")
+    assert card.get_uv_retries() == before - 3
     with refused(CtapError.ERR.PIN_INVALID):
         card.get_pin_token("864123", ClientPin.PERMISSION.BIO_ENROLL)
-    assert pin.get_uv_retries() == before - 1
+    assert pin.get_uv_retries() == before - 3
     card.get_pin_token(PIN, ClientPin.PERMISSION.BIO_ENROLL)
     assert pin.get_uv_retries() == before
-    print("Wrong finger cost one retry over HID; only the correct CCID PIN restored it")
+    print("Third touch succeeded; three misses cost three retries over HID, restored by CCID PIN")
 
 
 def consent(device, other, ccid, touch):

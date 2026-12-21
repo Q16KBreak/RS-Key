@@ -317,7 +317,7 @@ fn write_info<W: Write>(
     enc.u8(0x10)?.u8(MAX_MIN_PIN_RPIDS as u8)?;
 
     if reader {
-        // One attempt per request; UVM registry: fingerprint, optionally PIN pad.
+        // One platform request; the reader handles retries within that request.
         enc.u8(0x11)?.u8(1)?;
         enc.u8(0x12)?
             .u8(if verification.pad { 0x06 } else { 0x02 })?;

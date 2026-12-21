@@ -21,7 +21,9 @@ struct Clock {
     waiting: Cell<bool>,
     idle: Cell<bool>,
     feedback: Cell<Option<bool>>,
-    no_match: Cell<bool>,
+    misses: Cell<u8>,
+    red: Cell<u8>,
+    cancel_on_red: Cell<bool>,
     touch: Cell<Option<Result<(), CtapError>>>,
 }
 
@@ -61,7 +63,10 @@ impl Sensor for Port {
                 self.0.cancelled.set(self.0.cancel_on_save.get());
                 Reading::Saved(slot)
             }
-            Command::Identify if self.0.no_match.get() => Reading::NoMatch,
+            Command::Identify if self.0.misses.get() > 0 => {
+                self.0.misses.set(self.0.misses.get() - 1);
+                Reading::NoMatch
+            }
             Command::Identify => Reading::Match(0),
         }))
     }
@@ -77,6 +82,12 @@ impl ManagedSensor for Port {
 
     fn feedback(&mut self, success: bool) {
         self.0.feedback.set(Some(success));
+        if !success {
+            self.0.red.set(self.0.red.get() + 1);
+            if self.0.cancel_on_red.get() {
+                self.0.cancelled.set(true);
+            }
+        }
     }
 
     fn maintain(&mut self, _: u64) -> Result<(), CtapError> {
@@ -151,13 +162,13 @@ fn a_wake_edge_neither_substitutes_for_uv_nor_restores_retries() {
     clock.now.set(2000);
     assert_ok(&a.send(CTAP_BIO_ENROLLMENT, &next));
     clock.now.set(3000);
-    clock.no_match.set(true);
+    clock.misses.set(3);
     clock.touch.set(Some(Ok(())));
     let request = uv_request(u64::from(PERM_GA), Some("example.com"));
     let response = a.send(CTAP_CLIENT_PIN, &request);
     assert_eq!(response.status, CtapError::UvInvalid.as_u8());
     assert_eq!(clock.touch.get(), Some(Ok(())));
-    let remaining = Ok(Some(rsk_bio::MAX_RETRIES - 1));
+    let remaining = Ok(Some(rsk_bio::MAX_RETRIES - 3));
     assert_eq!(rsk_bio::retries(&mut a.fs), remaining);
     a.confirm = false;
     super::assert_ok_empty(&a.send(crate::consts::CTAP_SELECTION, &[]));
@@ -290,7 +301,7 @@ fn verification_signals_the_outcome_of_each_attempt() {
     clock.now.set(2000);
     assert_ok(&a.send(CTAP_BIO_ENROLLMENT, &next));
     for success in [false, true] {
-        clock.no_match.set(!success);
+        clock.misses.set(if success { 0 } else { 3 });
         clock.feedback.set(None);
         let result = crate::fingerprint::verify(&mut crate::Ctx {
             dev: super::dev(),

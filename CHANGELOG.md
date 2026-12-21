@@ -84,6 +84,8 @@ tag: the USB `bcdDevice` build counter (bumped on every behavior change), and
   `strong-pin` shape rule when both features are on. The default build is
   unchanged. **bcdDevice → 0x0BF7.**
 - [Optional FPM583F reader](docs/fpm583f/history.md): enrollment, passkey verification and low-power touch. **bcdDevice → 0x0C0A.**
+- Allow up to three fingerprint scans per verification request without
+  resetting the shared retry budget between misses. **bcdDevice → 0x0C0B.**
 
 ## [0.5.0] - 2026-12-03
 

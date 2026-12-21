@@ -230,16 +230,69 @@ fn enrollment_and_verification_permissions_are_disjoint() {
 }
 
 #[test]
+fn fingerprint_retries_stay_inside_one_request() {
+    for misses in 0..=2 {
+        let (mut a, clock) = enrolled();
+        let req = client_pin(false, u64::from(PERM_GA), Some("example.com"));
+        clock.misses.set(misses);
+        let start = a.clock + 1000;
+        clock.now.set(start);
+        assert_ok(&a.send(CTAP_CLIENT_PIN, &req));
+        assert_eq!(clock.red.get(), misses);
+        assert_eq!(clock.idle.get(), misses != 0);
+        assert_eq!(clock.now.get() - start, u64::from(misses) * 1001 + 1);
+        assert_eq!(clock.feedback.get(), Some(true));
+        assert_eq!(rsk_bio::retries(&mut a.fs), Ok(Some(rsk_bio::MAX_RETRIES)));
+        assert!(a.state.user_present());
+    }
+}
+
+#[test]
+fn fingerprint_retries_stop_at_the_shared_limit() {
+    let (mut a, clock) = enrolled();
+    let req = client_pin(false, u64::from(PERM_GA), Some("example.com"));
+    clock.misses.set(8);
+    for (error, remaining) in [
+        (CtapError::UvInvalid, 5),
+        (CtapError::UvInvalid, 2),
+        (CtapError::UvBlocked, 0),
+    ] {
+        clock.now.set(a.clock + 1000);
+        assert_eq!(a.send(CTAP_CLIENT_PIN, &req).status, error.as_u8());
+        assert_eq!(clock.red.get(), 8 - remaining);
+        assert_eq!(rsk_bio::retries(&mut a.fs), Ok(Some(remaining)));
+    }
+}
+
+#[test]
+fn fingerprint_retry_respects_cancellation_and_original_deadline() {
+    for cancel in [true, false] {
+        let (mut a, clock) = enrolled();
+        let req = client_pin(false, u64::from(PERM_GA), Some("example.com"));
+        clock.misses.set(1);
+        clock.cancel_on_red.set(cancel);
+        clock.now.set(a.clock + 1000 + rsk_bio::SESSION_MS - 100);
+        let expected = if cancel {
+            CtapError::KeepAliveCancel
+        } else {
+            CtapError::UserActionTimeout
+        };
+        assert_eq!(a.send(CTAP_CLIENT_PIN, &req).status, expected.as_u8());
+        assert_eq!(rsk_bio::retries(&mut a.fs), Ok(Some(7)));
+        assert!(!clock.waiting.get());
+    }
+}
+
+#[test]
 fn only_an_rp_bound_fingerprint_carries_fresh_presence_on_its_own_channel() {
     let (mut a, clock) = enrolled();
     let req = client_pin(false, u64::from(PERM_GA), Some("example.com"));
-    clock.no_match.set(true);
+    clock.misses.set(3);
     clock.now.set(a.clock + 1000);
     assert_eq!(
         a.send(CTAP_CLIENT_PIN, &req).status,
         CtapError::UvInvalid.as_u8()
     );
-    clock.no_match.set(false);
     clock.now.set(a.clock + 1000);
     assert_ok(&a.send(CTAP_CLIENT_PIN, &req));
     assert!(a.state.user_present());
